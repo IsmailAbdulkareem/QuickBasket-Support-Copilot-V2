@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QuickBasket Staff Panel</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --primary: #0f766e;
+      --primary-hover: #0d5e58;
+      --danger: #b91c1c;
+      --danger-hover: #991b1b;
+      --warn-bg: #fffbeb;
+      --warn-border: #f59e0b;
+      --text: #0f172a;
+      --muted: #64748b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      background: #0f172a;
+      color: #fff;
+      padding: 14px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.2);
+    }
+    header h1 { margin: 0; font-size: 1.15rem; font-weight: 600; }
+    .header-right { display: flex; align-items: center; gap: 10px; font-size: 0.85rem; }
+    .header-right input {
+      padding: 5px 9px;
+      border-radius: 6px;
+      border: 1px solid rgba(255,255,255,0.25);
+      background: rgba(255,255,255,0.1);
+      color: #fff;
+      width: 200px;
+    }
+    main {
+      max-width: 1120px;
+      margin: 22px auto;
+      padding: 0 16px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 850px) { main { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .full { grid-column: 1 / -1; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    button {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.86rem;
+    }
+    button:hover:not(:disabled) { background: var(--primary-hover); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.secondary { background: #334155; }
+    button.danger { background: var(--danger); }
+    button.danger:hover:not(:disabled) { background: var(--danger-hover); }
+    .pending-item {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .pending-item input {
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.9rem;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+    }
+    @media (max-width: 650px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+    .stat {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      text-align: center;
+      font-size: 0.78rem;
+      background: #f8fafc;
+    }
+    .stat strong { display: block; font-size: 1.25rem; color: var(--primary); margin-bottom: 2px; }
+    .list {
+      max-height: 240px;
+      overflow-y: auto;
+      font-size: 0.87rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      background: #fafbfc;
+    }
+    .list-item { padding: 7px 0; border-bottom: 1px solid #e2e8f0; }
+    .list-item:last-child { border-bottom: none; }
+    .muted { color: var(--muted); font-size: 0.84rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>QuickBasket Staff / Admin Panel</h1>
+    <div class="header-right">
+      <label for="api-base">Backend:</label>
+      <input id="api-base" value="http://127.0.0.1:8000" />
+      <button class="secondary" type="button" onclick="refreshPanel()">Refresh</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="card full">
+      <strong>Pending Refund Approvals</strong>
+      <div id="pending-list" class="muted">No pending refund approvals.</div>
+    </section>
+
+    <section class="card full">
+      <strong>Log Summary</strong>
+      <div id="summary-grid" class="stats"></div>
+    </section>
+
+    <section class="card">
+      <strong>Tickets</strong>
+      <div id="tickets-list" class="list muted">No tickets yet.</div>
+    </section>
+
+    <section class="card">
+      <strong>Refunds</strong>
+      <div id="refunds-list" class="list muted">No refunds yet.</div>
+    </section>
+  </main>
+
+  <script>
+    function apiBase() {
+      return document.getElementById("api-base").value.replace(/\/+$/, "");
+    }
+
+    async function submitApproval(threadId, decision, container) {
+      const reasonInput = container.querySelector("input");
+      const buttons = container.querySelectorAll("button");
+      if (buttons[0]?.disabled) return;
+
+      const reason = reasonInput.value.trim() || "Staff decision";
+      buttons.forEach(b => { b.disabled = true; });
+
+      try {
+        const res = await fetch(`${apiBase()}/approve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ thread_id: threadId, decision, reason })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        await refreshPanel();
+      } catch (err) {
+        alert(`Approval error: ${err.message}`);
+        buttons.forEach(b => { b.disabled = false; });
+      }
+    }
+
+    function renderPending(items) {
+      const el = document.getElementById("pending-list");
+      el.innerHTML = "";
+      if (!items.length) {
+        el.textContent = "No pending refund approvals.";
+        return;
+      }
+      items.forEach(item => {
+        const box = document.createElement("div");
+        box.className = "pending-item";
+        const details = item.pending
+          .map(p => `${p.name}(${JSON.stringify(p.args)})`)
+          .join(", ");
+        box.innerHTML = `
+          <div><strong>Thread:</strong> ${item.thread_id}</div>
+          <div class="muted">${details}</div>
+          <input type="text" placeholder="Enter approval or rejection reason..." />
+          <div class="row">
+            <button type="button" data-decision="approve">Approve</button>
+            <button type="button" class="danger" data-decision="reject">Reject</button>
+          </div>
+        `;
+        box.querySelector('[data-decision="approve"]').onclick = () =>
+          submitApproval(item.thread_id, "approve", box);
+        box.querySelector('[data-decision="reject"]').onclick = () =>
+          submitApproval(item.thread_id, "reject", box);
+        el.appendChild(box);
+      });
+    }
+
+    async function refreshPanel() {
+      try {
+        const [pendingRes, ticketsRes, refundsRes, summaryRes] = await Promise.all([
+          fetch(`${apiBase()}/pending`),
+          fetch(`${apiBase()}/tickets`),
+          fetch(`${apiBase()}/refunds`),
+          fetch(`${apiBase()}/logs/summary`)
+        ]);
+        const pending = await pendingRes.json();
+        const tickets = await ticketsRes.json();
+        const refunds = await refundsRes.json();
+        const summary = await summaryRes.json();
+
+        renderPending(pending);
+
+        document.getElementById("summary-grid").innerHTML = Object.entries(summary)
+          .map(([k, v]) => `<div class="stat"><strong>${v}</strong>${k}</div>`)
+          .join("");
+
+        const ticketsEl = document.getElementById("tickets-list");
+        ticketsEl.innerHTML = tickets.length
+          ? tickets.map(t => `<div class="list-item"><strong>${t.ticket_id}</strong> [${t.priority}] ${t.category}: ${t.summary}</div>`).join("")
+          : "No tickets yet.";
+
+        const refundsEl = document.getElementById("refunds-list");
+        refundsEl.innerHTML = refunds.length
+          ? refunds.map(r => `<div class="list-item"><strong>${r.refund_id}</strong> ${r.order_id} (${r.sku}): Rs ${r.amount}</div>`).join("")
+          : "No refunds yet.";
+      } catch (err) {
+        console.warn("Panel refresh skipped:", err);
+      }
+    }
+
+    refreshPanel();
+    setInterval(refreshPanel, 5000);
+  </script>
+</body>
+</html>

@@ -49,7 +49,8 @@ QuickBasket is an online grocery and home store in Karachi. All data is made up.
 
 ## 2. Tech and folders
 - Python 3.12 or 3.13 with `uv`. LangChain 1.x and the LangGraph checkpointer. `pytest`.
-- Added in Phase 2: `langchain-pinecone`, `pinecone`, `langchain-text-splitters`, `fastapi`, `uvicorn`, `httpx`, and SQLite. `fastembed` only if the lead says so. Never `langchain-community`.
+- Added in Phase 2: `langchain-pinecone`, `pinecone`, `langchain-text-splitters`, `langchain-google-genai` (Gemini embeddings), `fastapi`, `uvicorn`, `httpx`, and SQLite. `fastembed` only if the lead says so. Never `langchain-community`.
+- Chat model: Groq (`GROQ_API_KEY`). Embeddings: Gemini `gemini-embedding-001` (`GOOGLE_API_KEY`). Vector database: Pinecone (`PINECONE_API_KEY`). Not Qdrant.
 
 | Path | What it holds |
 |---|---|
@@ -122,7 +123,7 @@ The config checks, `rebuild-index`, chat and evals use real API quota. Ask the u
 - Never log API keys, session tokens, or unmasked phone numbers, CNICs, emails or card numbers.
 
 ## 10. Testing
-- Tests never use the network, a real AI model, Pinecone or `.env`. Use `ScriptedChatModel`, `fake_embeddings()`, `fake_pinecone()`, `TicketDesk(":memory:")` and `TestClient(create_app(...fakes...))`.
+- Tests never use the network, a real AI model, Pinecone or `.env`. Use `ScriptedChatModel` (the same class as the Phase 1 `FakeChatModel`), `fake_embeddings()`, `fake_pinecone()`, `TicketDesk(":memory:")` and `TestClient(create_app(...fakes...))`.
 - Every acceptance criterion has its own test, named with its rule ID, like `test_T8_over_1000_becomes_ticket`.
 - Use `tmp_path` for log and database files.
 - Minimum new tests: setup 3, knowledge base 8, customer agent and backend 10, tickets 12, guardrails 10.

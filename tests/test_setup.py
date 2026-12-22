@@ -9,8 +9,8 @@ from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 from pydantic import BaseModel
 
-from copilot.config import get_model, store_today
-from tests.fakes import FakeChatModel
+from copilot.config import get_embeddings, get_model, get_vector_client, store_today
+from tests.fakes import FakeChatModel, fake_embeddings, fake_pinecone
 
 
 def test_S7_data_files_load() -> None:
@@ -93,3 +93,63 @@ def test_S7_settings_read_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("MODEL", raising=False)
     with pytest.raises(RuntimeError, match="MODEL"):
         get_model(load_env=False)
+
+
+def test_P3_rag_config_reads_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P3: get_embeddings and get_vector_client read env settings and fail clearly when missing."""
+    monkeypatch.setenv("GOOGLE_API_KEY", "fake-google-key")
+    monkeypatch.setenv("EMBEDDING_MODEL", "gemini-embedding-001")
+    monkeypatch.setenv("EMBEDDING_DIM", "768")
+    monkeypatch.setenv("PINECONE_API_KEY", "fake-pinecone-key")
+
+    emb = get_embeddings(load_env=False)
+    client = get_vector_client(load_env=False)
+    assert emb is not None
+    assert client is not None
+
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="GOOGLE_API_KEY"):
+        get_embeddings(load_env=False)
+
+    monkeypatch.delenv("PINECONE_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="PINECONE_API_KEY"):
+        get_vector_client(load_env=False)
+
+
+def test_P4_fake_embeddings_deterministic() -> None:
+    """P4: fake_embeddings produces identical vectors for identical text and distinct ones otherwise."""
+    emb = fake_embeddings()
+    v1 = emb.embed_query("How much is delivery?")
+    v2 = emb.embed_query("How much is delivery?")
+    v3 = emb.embed_query("Where is my order?")
+
+    assert len(v1) == 64
+    assert v1 == v2
+    assert v1 != v3
+
+
+def test_P4_fake_pinecone_upsert_and_query() -> None:
+    """P4: fake_pinecone supports index lifecycle, upsert, and cosine-ranked query."""
+    emb = fake_embeddings()
+    pc = fake_pinecone()
+    pc.create_index("quickbasket-help", dimension=64, metric="cosine")
+    assert "quickbasket-help" in pc.list_indexes().names()
+
+    idx = pc.Index("quickbasket-help")
+    idx.upsert(
+        vectors=[
+            {
+                "id": "c1",
+                "values": emb.embed_query("Delivery fee is Rs 150"),
+                "metadata": {"text": "Delivery fee is Rs 150", "source": "Delivery"},
+            },
+            {
+                "id": "c2",
+                "values": emb.embed_query("Refunds take 3 to 5 days"),
+                "metadata": {"text": "Refunds take 3 to 5 days", "source": "Refunds"},
+            },
+        ]
+    )
+    res = idx.query(vector=emb.embed_query("Delivery fee is Rs 150"), top_k=2, include_metadata=True)
+    assert res["matches"][0]["id"] == "c1"
+    assert res["matches"][0]["score"] > 0.99

@@ -226,6 +226,23 @@ def main(argv: list[str] | None = None) -> int:
 
     subparsers.add_parser("rebuild-index", help="Rebuild the Pinecone help-center index")
 
+    staff_parser = subparsers.add_parser("staff", help="Staff desk commands for tickets and refunds")
+    staff_sub = staff_parser.add_subparsers(dest="staff_command", required=True)
+    staff_sub.add_parser("list", help="List open tickets (urgent first, then oldest)")
+    staff_show = staff_sub.add_parser("show", help="Show full details of one ticket")
+    staff_show.add_argument("ticket_id")
+    staff_reply = staff_sub.add_parser("reply", help="Reply to a ticket")
+    staff_reply.add_argument("ticket_id")
+    staff_reply.add_argument("text")
+    staff_status = staff_sub.add_parser("status", help="Change a ticket status")
+    staff_status.add_argument("ticket_id")
+    staff_status.add_argument("status")
+    staff_approve = staff_sub.add_parser("approve", help="Approve a refund ticket")
+    staff_approve.add_argument("ticket_id")
+    staff_reject = staff_sub.add_parser("reject", help="Reject a refund ticket with a reason")
+    staff_reject.add_argument("ticket_id")
+    staff_reject.add_argument("reason")
+
     args = parser.parse_args(argv)
     if args.command == "chat":
         return run_chat(log_path=args.log_path)
@@ -244,6 +261,47 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"Indexed {counts['pages']} pages and {counts['chunks']} chunks.")
         return 0
+    if args.command == "staff":
+        from copilot.config import store_today
+        from copilot.tickets import TicketDesk, approve_refund_ticket, reject_refund_ticket
+
+        db_path = os.getenv("DB_PATH", "db/quickbasket.db")
+        desk = TicketDesk(db_path=db_path)
+        if args.staff_command == "list":
+            rows = desk.open_tickets()
+            if not rows:
+                print("No open tickets.")
+                return 0
+            for t in rows:
+                print(
+                    f"{t['ticket_id']} [{t['priority']}] ({t['status']}) "
+                    f"{t['customer_id']} {t['reason']}: {t['summary']}"
+                )
+            return 0
+        if args.staff_command == "show":
+            ticket = desk.get(args.ticket_id)
+            if ticket is None:
+                print(f"Ticket '{args.ticket_id}' not found.")
+                return 1
+            print(json.dumps(ticket, indent=2, ensure_ascii=False))
+            return 0
+        if args.staff_command == "reply":
+            res = desk.reply(args.ticket_id, args.text)
+            print(json.dumps(res, ensure_ascii=False))
+            return 0 if res.get("ok") else 1
+        if args.staff_command == "status":
+            res = desk.set_status(args.ticket_id, args.status)
+            print(json.dumps(res, ensure_ascii=False))
+            return 0 if res.get("ok") else 1
+        if args.staff_command == "approve":
+            store = Store(data_dir="data", today=store_today(), db_path=db_path)
+            res = approve_refund_ticket(desk, store, args.ticket_id)
+            print(json.dumps(res, ensure_ascii=False))
+            return 0 if res.get("ok") else 1
+        if args.staff_command == "reject":
+            res = reject_refund_ticket(desk, args.ticket_id, args.reason)
+            print(json.dumps(res, ensure_ascii=False))
+            return 0 if res.get("ok") else 1
     return 1
 
 

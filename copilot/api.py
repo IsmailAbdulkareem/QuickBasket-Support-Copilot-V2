@@ -1,8 +1,11 @@
 """FastAPI backend for QuickBasket Phase 1 staff routes and Phase 2 customer assistant (A1, A2, A8 to A12)."""
 
+from datetime import datetime
+import json
 import os
 from pathlib import Path
 import secrets
+import sqlite3
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, status
@@ -77,6 +80,116 @@ class _InMemoryFallbackDesk:
             }
             for t in self._tickets.values()
             if t["customer_id"] == customer_id
+        ]
+
+
+class _ChatHistoryStore:
+    """SQLite-backed customer chat message history isolated by customer_id (W7-b/c/d)."""
+
+    def __init__(self, db_path: str | Path = ":memory:") -> None:
+        self.db_path = str(db_path)
+        if self.db_path != ":memory:":
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        with self._conn:
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS chat_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    customer_id TEXT NOT NULL,
+                    chat_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    sources_json TEXT NOT NULL DEFAULT '[]',
+                    ticket_json TEXT,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+
+    def add(
+        self,
+        customer_id: str,
+        chat_id: str,
+        role: str,
+        text: str,
+        sources: list[str] | None = None,
+        ticket: dict[str, Any] | None = None,
+    ) -> None:
+        now = datetime.now().replace(microsecond=0).isoformat()
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO chat_messages (
+                    customer_id, chat_id, role, text, sources_json, ticket_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    customer_id,
+                    chat_id,
+                    role,
+                    text,
+                    json.dumps(sources or [], ensure_ascii=False),
+                    json.dumps(ticket, ensure_ascii=False) if ticket else None,
+                    now,
+                ),
+            )
+
+    def list_chats(self, customer_id: str) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            """
+            SELECT
+                chat_id,
+                COUNT(*) AS message_count,
+                MAX(id) AS last_id,
+                MAX(created_at) AS updated_at,
+                (
+                    SELECT m2.text FROM chat_messages m2
+                    WHERE m2.customer_id = chat_messages.customer_id
+                      AND m2.chat_id = chat_messages.chat_id
+                      AND m2.role = 'user'
+                    ORDER BY m2.id ASC
+                    LIMIT 1
+                ) AS title
+            FROM chat_messages
+            WHERE customer_id = ?
+            GROUP BY chat_id
+            ORDER BY last_id DESC
+            """,
+            (customer_id,),
+        ).fetchall()
+        return [
+            {
+                "chat_id": str(row["chat_id"]),
+                "title": str(row["title"] or "Chat")[:80],
+                "message_count": int(row["message_count"]),
+                "updated_at": str(row["updated_at"] or ""),
+            }
+            for row in rows
+        ]
+
+    def get_messages(self, customer_id: str, chat_id: str) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            """
+            SELECT id, role, text, sources_json, ticket_json, created_at
+            FROM chat_messages
+            WHERE customer_id = ? AND chat_id = ?
+            ORDER BY id ASC
+            """,
+            (customer_id, chat_id),
+        ).fetchall()
+        return [
+            {
+                "id": str(row["id"]),
+                "role": str(row["role"]),
+                "text": str(row["text"]),
+                "sources": json.loads(row["sources_json"] or "[]"),
+                "ticket": json.loads(row["ticket_json"]) if row["ticket_json"] else None,
+                "created_at": str(row["created_at"]),
+                "failed": False,
+            }
+            for row in rows
         ]
 
 
@@ -185,6 +298,8 @@ def create_app(
         store if store is not None else Store(data_dir="data", today=store_today(), db_path=db_path)
     )
     desk_obj = desk if desk is not None else _default_desk()
+    history_db_path = getattr(desk_obj, "db_path", ":memory:")
+    chat_history = _ChatHistoryStore(db_path=history_db_path)
     customers_map = customers if customers is not None else load_customers("data/customers.json")
     active_log = Path(log_path)
     origin = (
@@ -343,6 +458,15 @@ def create_app(
                         f"{reply}\n\nTicket {tid} ({tstatus}). "
                         "Our team replies within 24 hours."
                     ).strip()
+            chat_history.add(customer_id, body.chat_id, "user", body.message)
+            chat_history.add(
+                customer_id,
+                body.chat_id,
+                "assistant",
+                reply,
+                sources=out["sources"],
+                ticket=ticket,
+            )
             return {
                 "chat_id": body.chat_id,
                 "reply": reply,
@@ -375,6 +499,26 @@ def create_app(
         """Return tickets belonging to the logged-in customer (A8, T10)."""
         _, session = auth
         return {"tickets": desk_obj.for_customer(session["customer_id"])}
+
+    @app.get("/api/chats")
+    def api_chats(
+        auth: tuple[str, dict[str, str]] = Depends(_require_session),
+    ) -> dict[str, list[dict[str, Any]]]:
+        """List all saved chats belonging to the logged-in customer (W7-c, W7-d)."""
+        _, session = auth
+        return {"chats": chat_history.list_chats(session["customer_id"])}
+
+    @app.get("/api/chats/{chat_id}")
+    def api_chat_messages(
+        chat_id: str,
+        auth: tuple[str, dict[str, str]] = Depends(_require_session),
+    ) -> dict[str, Any]:
+        """Return saved messages for one chat belonging to the logged-in customer (W7-b, W7-d)."""
+        _, session = auth
+        return {
+            "chat_id": chat_id,
+            "messages": chat_history.get_messages(session["customer_id"], chat_id),
+        }
 
     # --- Phase 1 Staff API routes (preserved for backward compatibility) ---
 

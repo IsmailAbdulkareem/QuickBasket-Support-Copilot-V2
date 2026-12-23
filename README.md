@@ -10,12 +10,11 @@ QuickBasket Support Copilot helps support staff look up orders, search the produ
 - [x] Feature 1: Store tools and privacy
 - [x] Feature 2: Support chat agent and logs
 - [x] Feature 3: Guardrails and evals
-- [ ] Bonus: ticket triage
-- [ ] Bonus: client change card
-- [ ] Bonus: backend (FastAPI)
-- [ ] Bonus: frontend
-- [ ] Bonus: tracing (LangSmith)
-- [ ] Bonus: GitHub test check
+- [x] Feature 4: Help center knowledge base (RAG)
+- [x] Feature 5: Customer agent and backend
+- [x] Feature 6: Tickets, handover and staff desk
+- [x] Feature 7: Customer web chat (`frontend/index.html` & `frontend/staff.html`)
+- [ ] Feature 8: Guardrails and evals
 
 ## How to run it
 1. Install dependencies:
@@ -33,13 +32,32 @@ QuickBasket Support Copilot helps support staff look up orders, search the produ
    uv run python -m copilot.cli logs
    uv run python -m copilot.cli logs --last 20
    ```
-5. Run evaluations:
+5. Rebuild the Phase 2 help-center vector index:
+   ```powershell
+   uv run python -m copilot.cli rebuild-index
+   ```
+6. Start the FastAPI backend and web chat:
+   ```powershell
+   uv run uvicorn copilot.api:create_app --factory --port 8000
+   ```
+   - Customer web chat: `http://localhost:8000/` (log in with e.g. `C-101` / `4567`)
+   - Staff panel: `http://localhost:8000/staff.html`
+   - API docs: `http://localhost:8000/docs`
+7. Manage tickets and refunds from the terminal staff desk:
+   ```powershell
+   uv run python -m copilot.cli staff list
+   uv run python -m copilot.cli staff show T-0001
+   uv run python -m copilot.cli staff reply T-0001 "We are checking this."
+   uv run python -m copilot.cli staff approve T-0001
+   uv run python -m copilot.cli staff reject T-0001 "Missing photo"
+   ```
+8. Run evaluations:
    ```powershell
    uv run python -m evals.run_evals
    ```
 
 ## How to run the tests
-All 57 unit tests use `tests/fakes.py` and run offline without any API key or `.env`:
+All 118 unit tests use `tests/fakes.py` and run offline without any API key or `.env`:
 ```powershell
 uv run pytest
 ```

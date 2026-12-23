@@ -29,6 +29,10 @@ FastAPI serves `frontend/` at `/` (`index.html`) and `/staff.html` via `StaticFi
   - `POST /api/logout`
   - `POST /api/chat` (30s `AbortController` timeout)
   - `GET /api/tickets`
+  - `GET /api/chats` (list authenticated customer's own chats, newest first)
+  - `GET /api/chats/{chat_id}` (load all messages for that customer's chat; 404/empty for another customer's chat)
+- Persistent SQLite table `chat_messages` (in `DB_PATH`, created by `copilot/api.py` or a small `ChatHistory` helper in `copilot/chat_store.py`):
+  - `id`, `customer_id`, `chat_id`, `role` (`user`/`assistant`/`staff`), `text`, `sources_json`, `ticket_json`, `created_at`
 
 - Staff endpoints called by `frontend/staff.html`:
   - `GET /tickets` (Phase 1 store + active Phase 2 `TicketDesk` tickets)
@@ -43,8 +47,10 @@ FastAPI serves `frontend/` at `/` (`index.html`) and `/staff.html` via `StaticFi
 | `sendTicketReply(ticketId, container)` | id, DOM node | calls `POST /tickets/{ticket_id}/reply` and refreshes staff panel (skipping re-render while staff types) | W5-b |
 | `setTicketStatus(ticketId, status, container)` | id, status, DOM node | calls `POST /tickets/{ticket_id}/status` | W5-b |
 | `handleRefundTicket(ticketId, action, container)` | id, approve/reject, DOM node | calls `POST /tickets/{ticket_id}/approve` or `/reject` | W5-b |
-| `newChat()` | none | resets `thread_id` and clears messages | W7 |
-| `logout()` | none | calls `POST /api/logout`, clears session, shows login | W7 |
+| `newChat()` | none | resets `thread_id` and clears messages (previous chats stay saved in `"Chats"`) | W7, W7-c |
+| `loadChatList()` | none | fetches `GET /api/chats` and renders customer's previous chats | W7-c, W7-d |
+| `openChat(chatId)` | string | fetches `GET /api/chats/{chat_id}` and restores messages, sources, and ticket badges | W7-b, W7-c |
+| `logout()` | none | calls `POST /api/logout`, clears session, shows login | W7, W7-d |
 
 ## 5. Screens
 1. **Customer Login (`frontend/index.html`, `W1`)**: Customer ID (`C-101`), last 4 phone digits (`4567`), Sign in button, inline error message.

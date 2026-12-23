@@ -20,7 +20,7 @@ QuickBasket customers need a clean, mobile-friendly web chat page where they can
 - W4: When a ticket is created or reused during chat, the chat displays its ticket number and status.
 - W5: A `"My tickets"` view lists the customer's tickets with status, summary, order ID (if any), and staff reply. Staff can reply to open tickets (and resolve, approve, or reject them) directly from the staff panel. New staff replies also appear live inside the customer's active chat window.
 - W6: A `"Talk to a person"` button hands the chat over to the support team (reason `asked_for_human`).
-- W7: A `"New chat"` button starts a fresh conversation thread. A `"Log out"` button clears the session and returns to the login screen.
+- W7: A `"New chat"` button starts a fresh conversation thread while keeping previous chats available to reopen. Refreshing the page preserves the current chat and previous chats for the logged-in customer. A `"Log out"` button clears the session and hides all chat history until the customer logs back in. Only the logged-in customer's own chats are ever shown.
 - W8: The web page contains no API keys or secrets, communicates only with the QuickBasket backend, and works cleanly on a phone-sized screen.
 
 ## 4. Acceptance criteria
@@ -37,6 +37,9 @@ QuickBasket customers need a clean, mobile-friendly web chat page where they can
 - W5-c: Given a help center lookup hits a temporary error, when the assistant replies, then it reports the help center is temporarily unavailable and offers a ticket instead of saying the topic does not exist; subsequent help questions trigger a fresh lookup instead of reusing a failed answer from chat history.
 - W6-a: Given `C-101` clicks `"Talk to a person"`, when the handover completes, then a support ticket number and status appear in the chat.
 - W7-a: Given `C-101` has messages in the current chat, when she clicks `"New chat"`, then the message list clears and a new chat session begins; when she clicks `"Log out"`, then her token is invalidated and the login screen reappears.
+- W7-b: Given `C-101` sends messages in her active chat, when she refreshes the browser page while still logged in, then her full conversation history (messages, sources, ticket badges, and staff replies) reappears automatically.
+- W7-c: Given `C-101` had earlier chats before clicking `"New chat"` or refreshing, when she opens the `"Chats"` history list, then she can see all of her own previous chats (never another customer's chats) and click any chat to view its full history and continue chatting.
+- W7-d: Given `C-101` logs out and `C-103` logs in on the same browser, when `C-103` opens `"Chats"`, then she sees none of `C-101`'s conversations.
 - W8-a: Given someone inspects all web assets in browser developer tools, when searching for API keys or secrets, then none exist and all requests go only to the backend; on a 375px-wide phone screen, the layout remains readable with no horizontal overflow.
 
 ## 5. Edge cases
@@ -59,3 +62,4 @@ QuickBasket customers need a clean, mobile-friendly web chat page where they can
 - v1 (2026-12-23): first version
 - v2 (2026-12-23): refined W2 with 30-second timeout, failure handling (`"Not answered"` + `"Try again"`), no duplicate bubbles, and no auto-retry; added W2-b, W2-c, W2-d.
 - v3 (2026-12-23): added live staff replies in the staff panel and customer chat (`W5-b`) and fresh help-center lookup + error-vs-not-found distinction (`W5-c`).
+- v4 (2026-12-23): added persistent customer chat history across page refreshes, `"New chat"`, and restarts (`W7-b`, `W7-c`, `W7-d`), strictly isolated per customer.

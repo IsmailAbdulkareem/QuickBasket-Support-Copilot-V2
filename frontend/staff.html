@@ -159,8 +159,13 @@
   </main>
 
   <script>
+    const apiBaseInput = document.getElementById("api-base");
+    if (window.location.protocol.startsWith("http")) {
+      apiBaseInput.value = window.location.origin;
+    }
+
     function apiBase() {
-      return document.getElementById("api-base").value.replace(/\/+$/, "");
+      return apiBaseInput.value.replace(/\/+$/, "");
     }
 
     async function submitApproval(threadId, decision, container) {

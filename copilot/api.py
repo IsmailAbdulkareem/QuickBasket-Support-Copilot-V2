@@ -428,8 +428,15 @@ def create_app(
 
     @app.get("/tickets")
     def get_tickets() -> list[dict[str, Any]]:
-        """Return all tickets created in this API's store."""
-        return store_obj.list_tickets()
+        """Return tickets from both the Phase 1 store and Phase 2 TicketDesk."""
+        combined: list[dict[str, Any]] = list(store_obj.list_tickets())
+        seen_ids = {str(t.get("ticket_id")) for t in combined}
+        if hasattr(desk_obj, "open_tickets"):
+            for t in desk_obj.open_tickets():
+                if str(t.get("ticket_id")) not in seen_ids:
+                    combined.append(t)
+                    seen_ids.add(str(t.get("ticket_id")))
+        return combined
 
     @app.get("/refunds")
     def get_refunds() -> list[dict[str, Any]]:

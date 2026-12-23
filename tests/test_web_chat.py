@@ -83,3 +83,25 @@ def test_W1_W7_customer_page_contains_required_controls() -> None:
         "@media (max-width: 520px)",
     ]:
         assert required in html
+
+
+def test_desk_tickets_appear_in_staff_tickets_endpoint(tmp_path: Path) -> None:
+    """Tickets created in TicketDesk show up in GET /tickets for staff.html."""
+    cl = fake_pinecone()
+    emb = fake_embeddings()
+    build_index(cl, emb)
+    desk = TicketDesk(":memory:")
+    desk.create(customer_id="C-101", reason="asked_for_human", summary="Need staff help")
+    app = create_app(
+        model=ScriptedChatModel(responses=[]),
+        store=Store(data_dir="data", today="2026-12-21"),
+        desk=desk,
+        search=HelpSearch(cl, emb, min_score=0.2),
+        customers=load_customers("data/customers.json"),
+        log_path=tmp_path / "copilot.jsonl",
+    )
+    client = TestClient(app)
+    rows = client.get("/tickets").json()
+    assert len(rows) == 1
+    assert rows[0]["ticket_id"] == "T-0001"
+    assert rows[0]["summary"] == "Need staff help"

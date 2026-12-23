@@ -334,7 +334,12 @@ def create_app(
     store_obj = (
         store if store is not None else Store(data_dir="data", today=store_today(), db_path=db_path)
     )
-    desk_obj = desk if desk is not None else _default_desk()
+    if desk is not None:
+        desk_obj = desk
+    elif store is not None and getattr(store, "_db_conn", None) is None:
+        desk_obj = _InMemoryFallbackDesk()
+    else:
+        desk_obj = _default_desk()
     history_db_path = getattr(desk_obj, "db_path", ":memory:")
     chat_history = _ChatHistoryStore(db_path=history_db_path)
     customers_map = customers if customers is not None else load_customers("data/customers.json")

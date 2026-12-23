@@ -57,7 +57,7 @@ QuickBasket Support Copilot helps support staff look up orders, search the produ
    ```
 
 ## How to run the tests
-All 120 unit tests use `tests/fakes.py` and run offline without any API key or `.env`:
+All 121 unit tests use `tests/fakes.py` and run offline without any API key or `.env`:
 ```powershell
 uv run pytest
 ```

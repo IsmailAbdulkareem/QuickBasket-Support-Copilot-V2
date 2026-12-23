@@ -147,6 +147,26 @@
       border-radius: 6px;
       white-space: pre-wrap;
     }
+    .thread-box {
+      margin-top: 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 8px;
+      background: #ffffff;
+      max-height: 200px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .thread-msg {
+      padding: 5px 8px;
+      border-radius: 6px;
+      font-size: 0.82rem;
+      white-space: pre-wrap;
+    }
+    .thread-msg.user { background: #e0f2fe; color: #0c4a6e; align-self: flex-start; }
+    .thread-msg.staff { background: #dcfce7; color: #14532d; align-self: flex-end; }
     .muted { color: var(--muted); font-size: 0.84rem; }
   </style>
 </head>
@@ -344,7 +364,19 @@
           item.appendChild(note);
         }
 
-        if (t.staff_reply) {
+        if (Array.isArray(t.messages) && t.messages.length > 0) {
+          const threadBox = document.createElement("div");
+          threadBox.className = "thread-box";
+          t.messages.forEach(m => {
+            const bubble = document.createElement("div");
+            bubble.className = `thread-msg ${m.role === "staff" ? "staff" : "user"}`;
+            const label = m.role === "staff" ? "Staff" : "Customer";
+            bubble.textContent = `${label}: ${m.text}`;
+            threadBox.appendChild(bubble);
+          });
+          item.appendChild(threadBox);
+          threadBox.scrollTop = threadBox.scrollHeight;
+        } else if (t.staff_reply) {
           const prevReply = document.createElement("div");
           prevReply.className = "staff-note";
           prevReply.textContent = `Last staff reply: ${t.staff_reply}`;

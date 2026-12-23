@@ -475,7 +475,10 @@
 
         const bubble = document.createElement("div");
         bubble.className = "bubble";
-        bubble.textContent = msg.text;
+        bubble.textContent =
+          msg.role === "staff" && !String(msg.text).startsWith("Staff reply:")
+            ? `Staff reply: ${msg.text}`
+            : msg.text;
         row.appendChild(bubble);
 
         if (msg.role === "user" && msg.failed) {
@@ -574,7 +577,7 @@
           state.messages.push({
             id: `s-${t.ticket_id}-${Date.now()}`,
             role: "staff",
-            text: `Staff reply: ${t.staff_reply}`,
+            text: t.staff_reply,
             sources: [],
             ticket: { ticket_id: t.ticket_id, status: t.status || "waiting_on_customer" },
             failed: false,
@@ -763,6 +766,12 @@
         const data = await resp.json();
         const msgs = Array.isArray(data.messages) ? data.messages : [];
         state.messages = msgs;
+        state.seenReplies = {};
+        for (const m of msgs) {
+          if (m.role === "staff" && m.ticket && m.ticket.ticket_id) {
+            state.seenReplies[m.ticket.ticket_id] = m.text;
+          }
+        }
       } catch {
         // Keep current messages on transient error.
       }

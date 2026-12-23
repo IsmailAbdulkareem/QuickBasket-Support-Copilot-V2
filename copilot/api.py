@@ -1,34 +1,116 @@
-"""FastAPI HTTP backend for QuickBasket Support Copilot (Bonus 3)."""
+"""FastAPI backend for QuickBasket Phase 1 staff routes and Phase 2 customer assistant (A1, A2, A8 to A12)."""
 
+import os
 from pathlib import Path
+import secrets
 from typing import Any, Literal
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
-from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from langgraph.types import Command
+from langchain_core.messages import AIMessage
 from pydantic import BaseModel, Field
 
 from copilot.agent import build_agent
-from copilot.config import get_model
+from copilot.config import get_embeddings, get_model, get_vector_client, store_today
+from copilot.customer_agent import (
+    build_customer_agent,
+    chat_once,
+    check_login,
+    load_customers,
+)
+from copilot.knowledge import HelpSearch
 from copilot.logs import log_event, summarize_logs
 from copilot.store import Store
 
 
+class _InMemoryFallbackDesk:
+    """Minimal in-memory ticket desk fallback until Feature 6 TicketDesk is added."""
+
+    def __init__(self) -> None:
+        self._tickets: dict[str, dict[str, Any]] = {}
+        self._counter = 0
+
+    def create(
+        self,
+        customer_id: str,
+        reason: str,
+        summary: str,
+        category: str = "other",
+        priority: str | None = None,
+        order_id: str | None = None,
+        chat_summary: str = "",
+        refund: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        _ = chat_summary, refund
+        self._counter += 1
+        ticket_id = f"T-{self._counter:04d}"
+        self._tickets[ticket_id] = {
+            "ticket_id": ticket_id,
+            "customer_id": customer_id,
+            "reason": reason,
+            "summary": summary,
+            "category": category,
+            "priority": priority or "normal",
+            "order_id": order_id,
+            "status": "open",
+            "staff_reply": "",
+        }
+        return {"ok": True, "ticket_id": ticket_id, "status": "open", "existing": False}
+
+    def for_customer(self, customer_id: str) -> list[dict[str, Any]]:
+        return [
+            {
+                "ticket_id": t["ticket_id"],
+                "status": t["status"],
+                "summary": t["summary"],
+                "order_id": t["order_id"],
+                "staff_reply": t["staff_reply"],
+            }
+            for t in self._tickets.values()
+            if t["customer_id"] == customer_id
+        ]
+
+
+def _default_desk() -> Any:
+    """Use SQLite TicketDesk when available, otherwise an in-memory fallback."""
+    try:
+        from copilot.tickets import TicketDesk
+
+        db_path = os.getenv("DB_PATH", "db/quickbasket.db")
+        return TicketDesk(db_path=db_path)
+    except ImportError:
+        return _InMemoryFallbackDesk()
+
+
 class ChatRequest(BaseModel):
-    """Payload for POST /chat."""
+    """Payload for Phase 1 POST /chat."""
 
     thread_id: str = Field(min_length=1)
     message: str
 
 
 class ApproveRequest(BaseModel):
-    """Payload for POST /approve."""
+    """Payload for Phase 1 POST /approve."""
 
     thread_id: str = Field(min_length=1)
     decision: Literal["approve", "reject"]
     reason: str = ""
+
+
+class LoginRequest(BaseModel):
+    """Customer login payload (A1)."""
+
+    customer_id: str
+    last4: str
+
+
+class CustomerChatRequest(BaseModel):
+    """Customer chat payload (A8, A9)."""
+
+    chat_id: str
+    message: str
 
 
 def _format_agent_result(
@@ -36,7 +118,7 @@ def _format_agent_result(
     thread_id: str,
     pending_by_thread: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
-    """Convert a LangGraph invoke result into an API response dict and update pending state."""
+    """Convert a Phase 1 LangGraph invoke result into an API response dict."""
     interrupts = result.get("__interrupt__") or []
     if interrupts:
         pending: list[dict[str, Any]] = []
@@ -62,30 +144,187 @@ def _format_agent_result(
 
 
 def create_app(
-    model: BaseChatModel | None = None,
+    model: Any = None,
     store: Store | None = None,
+    desk: Any = None,
+    search: HelpSearch | None = None,
+    customers: dict[str, dict[str, Any]] | None = None,
     log_path: str | Path = "logs/copilot.jsonl",
+    frontend_origin: str | None = None,
+    max_messages: int | None = None,
 ) -> FastAPI:
-    """Create an isolated FastAPI application wired to a Store and agent."""
-    active_store = store if store is not None else Store()
-    active_model = model if model is not None else get_model()
+    """Build the FastAPI backend supporting both Phase 1 staff routes and Phase 2 customer routes."""
+    llm = model if model is not None else get_model()
+    store_obj = store if store is not None else Store(data_dir="data", today=store_today())
+    desk_obj = desk if desk is not None else _default_desk()
+    customers_map = customers if customers is not None else load_customers("data/customers.json")
     active_log = Path(log_path)
-    agent = build_agent(model=active_model, store=active_store, log_path=active_log)
+    origin = (
+        frontend_origin
+        if frontend_origin is not None
+        else os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
+    )
+    _ = max_messages if max_messages is not None else int(os.getenv("MAX_MESSAGES_PER_10_MIN", "20"))
+
+    staff_agent = build_agent(model=llm, store=store_obj, log_path=active_log)
     pending_by_thread: dict[str, list[dict[str, Any]]] = {}
 
-    app = FastAPI(title="QuickBasket Support Copilot API")
+    customer_agent_holder: dict[str, Any] = {"agent": None}
+
+    def _get_customer_agent() -> Any:
+        if customer_agent_holder["agent"] is None:
+            search_obj = (
+                search
+                if search is not None
+                else HelpSearch(
+                    get_vector_client(),
+                    get_embeddings(),
+                    index_name=os.getenv("PINECONE_INDEX", "quickbasket-help"),
+                    min_score=float(os.getenv("MIN_SCORE", "0.6")),
+                )
+            )
+            customer_agent_holder["agent"] = build_customer_agent(
+                model=llm,
+                store=store_obj,
+                desk=desk_obj,
+                search=search_obj,
+                customers=customers_map,
+                log_path=active_log,
+            )
+        return customer_agent_holder["agent"]
+
+    sessions: dict[str, dict[str, str]] = {}
+    bearer_scheme = HTTPBearer(auto_error=False)
+
+    app = FastAPI(title="QuickBasket Customer Assistant API")
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=[origin],
+        allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
 
+    def _require_session(
+        credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    ) -> tuple[str, dict[str, str]]:
+        if credentials is None or credentials.scheme.lower() != "bearer":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Not authenticated.",
+            )
+        token = credentials.credentials
+        session = sessions.get(token)
+        if session is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Not authenticated.",
+            )
+        return token, session
+
+    # --- Phase 2 Customer API routes ---
+
+    @app.get("/api/health")
+    def health() -> dict[str, str]:
+        """Health check endpoint (A8)."""
+        return {"status": "ok"}
+
+    @app.post("/api/login")
+    def login(body: LoginRequest) -> dict[str, str]:
+        """Authenticate customer by ID + last 4 phone digits and issue a Bearer token (A1, A2)."""
+        cid = body.customer_id.strip().upper()
+        if not check_login(customers_map, cid, body.last4):
+            log_event(
+                active_log,
+                "login",
+                level="WARNING",
+                customer_id=cid or "unknown",
+                ok=False,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Wrong customer ID or digits.",
+            )
+
+        token = secrets.token_urlsafe(32)
+        name = str(customers_map[cid].get("name", ""))
+        sessions[token] = {"customer_id": cid, "name": name}
+        log_event(
+            active_log,
+            "login",
+            level="INFO",
+            customer_id=cid,
+            ok=True,
+        )
+        return {"token": token, "customer_id": cid, "name": name}
+
+    @app.post("/api/logout")
+    def logout(auth: tuple[str, dict[str, str]] = Depends(_require_session)) -> dict[str, bool]:
+        """Invalidate the caller's session token (A2, A8)."""
+        token, _ = auth
+        sessions.pop(token, None)
+        return {"ok": True}
+
+    @app.post("/api/chat")
+    def api_chat(
+        body: CustomerChatRequest,
+        auth: tuple[str, dict[str, str]] = Depends(_require_session),
+    ) -> dict[str, Any]:
+        """Send one chat message for the authenticated customer (A3, A8, A9, A11)."""
+        _, session = auth
+        customer_id = session["customer_id"]
+        try:
+            out = chat_once(_get_customer_agent(), customer_id, body.chat_id, body.message)
+            reply = out["reply"]
+            ticket = out["ticket"]
+            if ticket and ticket.get("ticket_id"):
+                tid = ticket["ticket_id"]
+                tstatus = ticket.get("status", "open")
+                if tid not in reply:
+                    reply = (
+                        f"{reply}\n\nTicket {tid} ({tstatus}). "
+                        "Our team replies within 24 hours."
+                    ).strip()
+            return {
+                "chat_id": body.chat_id,
+                "reply": reply,
+                "sources": out["sources"],
+                "ticket": ticket,
+            }
+        except Exception as exc:
+            log_event(
+                active_log,
+                "error",
+                level="ERROR",
+                customer_id=customer_id,
+                where="api_chat",
+                error=str(exc),
+            )
+            return {
+                "chat_id": body.chat_id,
+                "reply": (
+                    "Sorry, something went wrong while handling your request. "
+                    "Would you like me to create a support ticket for our team?"
+                ),
+                "sources": [],
+                "ticket": None,
+            }
+
+    @app.get("/api/tickets")
+    def api_tickets(
+        auth: tuple[str, dict[str, str]] = Depends(_require_session),
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Return tickets belonging to the logged-in customer (A8, T10)."""
+        _, session = auth
+        return {"tickets": desk_obj.for_customer(session["customer_id"])}
+
+    # --- Phase 1 Staff API routes (preserved for backward compatibility) ---
+
     @app.post("/chat")
     def post_chat(req: ChatRequest) -> dict[str, Any]:
-        """Send a customer message on a thread and return reply or approval request."""
+        """Send a staff-copilot message on a thread and return reply or approval request."""
         try:
-            result = agent.invoke(
+            result = staff_agent.invoke(
                 {"messages": [{"role": "user", "content": req.message}]},
                 config={"configurable": {"thread_id": req.thread_id}},
             )
@@ -123,7 +362,7 @@ def create_app(
             else {"type": "reject", "message": reason}
         )
         try:
-            result = agent.invoke(
+            result = staff_agent.invoke(
                 Command(resume={"decisions": [decision_payload]}),
                 config={"configurable": {"thread_id": req.thread_id}},
             )
@@ -155,12 +394,12 @@ def create_app(
     @app.get("/tickets")
     def get_tickets() -> list[dict[str, Any]]:
         """Return all tickets created in this API's store."""
-        return active_store.list_tickets()
+        return store_obj.list_tickets()
 
     @app.get("/refunds")
     def get_refunds() -> list[dict[str, Any]]:
         """Return all refunds issued in this API's store."""
-        return active_store.list_refunds()
+        return store_obj.list_refunds()
 
     @app.get("/logs/summary")
     def get_logs_summary() -> dict[str, int]:

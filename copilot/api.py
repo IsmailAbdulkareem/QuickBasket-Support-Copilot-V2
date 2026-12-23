@@ -23,6 +23,7 @@ from copilot.customer_agent import (
 from copilot.knowledge import HelpSearch
 from copilot.logs import log_event, summarize_logs
 from copilot.store import Store
+from copilot.tickets import REASONS, detect_handover
 
 
 class _InMemoryFallbackDesk:
@@ -155,7 +156,10 @@ def create_app(
 ) -> FastAPI:
     """Build the FastAPI backend supporting both Phase 1 staff routes and Phase 2 customer routes."""
     llm = model if model is not None else get_model()
-    store_obj = store if store is not None else Store(data_dir="data", today=store_today())
+    db_path = os.getenv("DB_PATH", "db/quickbasket.db")
+    store_obj = (
+        store if store is not None else Store(data_dir="data", today=store_today(), db_path=db_path)
+    )
     desk_obj = desk if desk is not None else _default_desk()
     customers_map = customers if customers is not None else load_customers("data/customers.json")
     active_log = Path(log_path)
@@ -274,13 +278,43 @@ def create_app(
         _, session = auth
         customer_id = session["customer_id"]
         try:
+            handover_ticket: dict[str, str] | None = None
+            handover_reason = detect_handover(body.message)
+            if handover_reason is not None:
+                created = desk_obj.create(
+                    customer_id=customer_id,
+                    reason=handover_reason,
+                    summary=body.message.strip()[:200] or handover_reason,
+                    chat_summary=body.message,
+                )
+                if created.get("ok"):
+                    tid = str(created["ticket_id"])
+                    tstatus = str(created.get("status", "open"))
+                    handover_ticket = {"ticket_id": tid, "status": tstatus}
+                    log_event(
+                        active_log,
+                        "escalated",
+                        customer_id=customer_id,
+                        reason=handover_reason,
+                        ticket_id=tid,
+                    )
+                    if not created.get("existing"):
+                        log_event(
+                            active_log,
+                            "ticket_created",
+                            customer_id=customer_id,
+                            ticket_id=tid,
+                            reason=handover_reason,
+                            priority=REASONS.get(handover_reason, "normal"),
+                        )
+
             out = chat_once(_get_customer_agent(), customer_id, body.chat_id, body.message)
             reply = out["reply"]
-            ticket = out["ticket"]
+            ticket = handover_ticket or out["ticket"]
             if ticket and ticket.get("ticket_id"):
                 tid = ticket["ticket_id"]
                 tstatus = ticket.get("status", "open")
-                if tid not in reply:
+                if tid not in reply or "24 hours" not in reply:
                     reply = (
                         f"{reply}\n\nTicket {tid} ({tstatus}). "
                         "Our team replies within 24 hours."

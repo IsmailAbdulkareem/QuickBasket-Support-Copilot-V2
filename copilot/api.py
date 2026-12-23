@@ -8,6 +8,7 @@ from typing import Any, Literal
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
 from langgraph.types import Command
 from langchain_core.messages import AIMessage
 from pydantic import BaseModel, Field
@@ -439,5 +440,9 @@ def create_app(
     def get_logs_summary() -> dict[str, int]:
         """Return the JSON Lines log summary."""
         return summarize_logs(active_log)
+
+    frontend_dir = Path(__file__).resolve().parent.parent / "frontend"
+    if frontend_dir.is_dir():
+        app.mount("/", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
 
     return app

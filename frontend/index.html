@@ -179,6 +179,13 @@
       color: var(--text);
       border-bottom-left-radius: 4px;
     }
+    .msg-row.staff .bubble {
+      background: #ecfdf5;
+      color: #064e3b;
+      border: 1px solid #6ee7b7;
+      border-bottom-left-radius: 4px;
+    }
+    .msg-row.staff { align-self: flex-start; align-items: flex-start; }
     .msg-status {
       margin-top: 4px;
       display: flex;
@@ -351,6 +358,7 @@
       thread_id: makeThreadId(),
       messages: [],
       sending: false,
+      seenReplies: {},
     };
 
     const els = {
@@ -479,10 +487,12 @@
           row.appendChild(srcBox);
         }
 
-        if (msg.role === "assistant" && msg.ticket && msg.ticket.ticket_id) {
+        if ((msg.role === "assistant" || msg.role === "staff") && msg.ticket && msg.ticket.ticket_id) {
           const badge = document.createElement("div");
           badge.className = "ticket-badge";
-          badge.textContent = `Ticket ${msg.ticket.ticket_id} · ${msg.ticket.status || "open"}`;
+          badge.textContent = msg.role === "staff"
+            ? `Staff · ${msg.ticket.ticket_id} · ${msg.ticket.status || "waiting_on_customer"}`
+            : `Ticket ${msg.ticket.ticket_id} · ${msg.ticket.status || "open"}`;
           row.appendChild(badge);
         }
 
@@ -511,10 +521,44 @@
       state.customerName = null;
       state.thread_id = makeThreadId();
       state.messages = [];
+      state.seenReplies = {};
       saveSession();
       els.loginError.textContent = errorMessage;
       els.loginError.classList.toggle("hidden", !errorMessage);
       showView("login");
+    }
+
+    async function pollStaffReplies() {
+      if (!state.token) return;
+      try {
+        const resp = await fetch("/api/tickets", {
+          headers: { Authorization: `Bearer ${state.token}` },
+        });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const tickets = Array.isArray(data.tickets) ? data.tickets : [];
+        let changed = false;
+        for (const t of tickets) {
+          if (!t.ticket_id || !t.staff_reply) continue;
+          const prev = state.seenReplies[t.ticket_id];
+          if (prev === t.staff_reply) continue;
+          state.seenReplies[t.ticket_id] = t.staff_reply;
+          state.messages.push({
+            id: `s-${t.ticket_id}-${Date.now()}`,
+            role: "staff",
+            text: `Staff reply: ${t.staff_reply}`,
+            sources: [],
+            ticket: { ticket_id: t.ticket_id, status: t.status || "waiting_on_customer" },
+            failed: false,
+          });
+          changed = true;
+        }
+        if (changed) {
+          renderMessages();
+        }
+      } catch {
+        // Ignore transient background poll errors.
+      }
     }
 
     async function handleLogin(event) {
@@ -717,9 +761,11 @@
       addWelcomeIfEmpty();
       renderMessages();
       showView("chat");
+      pollStaffReplies();
     } else {
       showView("login");
     }
+    setInterval(pollStaffReplies, 5000);
   </script>
 </body>
 </html>

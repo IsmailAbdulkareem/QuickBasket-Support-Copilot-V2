@@ -24,7 +24,12 @@ from copilot.customer_agent import (
 from copilot.knowledge import HelpSearch
 from copilot.logs import log_event, summarize_logs
 from copilot.store import Store
-from copilot.tickets import REASONS, detect_handover
+from copilot.tickets import (
+    REASONS,
+    approve_refund_ticket,
+    detect_handover,
+    reject_refund_ticket,
+)
 
 
 class _InMemoryFallbackDesk:
@@ -98,6 +103,24 @@ class ApproveRequest(BaseModel):
 
     thread_id: str = Field(min_length=1)
     decision: Literal["approve", "reject"]
+    reason: str = ""
+
+
+class TicketReplyRequest(BaseModel):
+    """Payload for staff replying to a customer ticket."""
+
+    text: str = Field(min_length=1)
+
+
+class TicketStatusRequest(BaseModel):
+    """Payload for staff updating a ticket status."""
+
+    status: str = Field(min_length=1)
+
+
+class TicketRejectRequest(BaseModel):
+    """Payload for staff rejecting a refund ticket."""
+
     reason: str = ""
 
 
@@ -437,6 +460,74 @@ def create_app(
                     combined.append(t)
                     seen_ids.add(str(t.get("ticket_id")))
         return combined
+
+    @app.post("/tickets/{ticket_id}/reply")
+    def reply_to_ticket(ticket_id: str, body: TicketReplyRequest) -> dict[str, Any]:
+        """Save a staff reply on a TicketDesk ticket (status -> waiting_on_customer)."""
+        if not hasattr(desk_obj, "reply"):
+            raise HTTPException(status_code=400, detail="Ticket replies are unavailable.")
+        res = desk_obj.reply(ticket_id, body.text)
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=str(res.get("error", "Reply failed.")))
+        ticket = desk_obj.get(ticket_id) if hasattr(desk_obj, "get") else None
+        log_event(
+            active_log,
+            "ticket_updated",
+            customer_id=(ticket or {}).get("customer_id"),
+            ticket_id=ticket_id,
+            status=(ticket or {}).get("status", "waiting_on_customer"),
+        )
+        return {"ok": True, "ticket_id": ticket_id, "status": "waiting_on_customer"}
+
+    @app.post("/tickets/{ticket_id}/status")
+    def update_ticket_status(ticket_id: str, body: TicketStatusRequest) -> dict[str, Any]:
+        """Update a TicketDesk ticket status following T3 transitions."""
+        if not hasattr(desk_obj, "set_status"):
+            raise HTTPException(status_code=400, detail="Ticket status updates are unavailable.")
+        res = desk_obj.set_status(ticket_id, body.status)
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=str(res.get("error", "Invalid status.")))
+        ticket = desk_obj.get(ticket_id) if hasattr(desk_obj, "get") else None
+        log_event(
+            active_log,
+            "ticket_updated",
+            customer_id=(ticket or {}).get("customer_id"),
+            ticket_id=ticket_id,
+            status=body.status,
+        )
+        return {"ok": True, "ticket_id": ticket_id, "status": body.status}
+
+    @app.post("/tickets/{ticket_id}/approve")
+    def approve_ticket_refund(ticket_id: str) -> dict[str, Any]:
+        """Approve a Phase 2 refund_review ticket (re-checks refund rules)."""
+        res = approve_refund_ticket(desk_obj, store_obj, ticket_id)
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=str(res.get("error", "Approval failed.")))
+        ticket = desk_obj.get(ticket_id) if hasattr(desk_obj, "get") else None
+        log_event(
+            active_log,
+            "refund_paid",
+            customer_id=(ticket or {}).get("customer_id"),
+            refund_id=res.get("refund_id"),
+            amount=res.get("amount"),
+        )
+        return res
+
+    @app.post("/tickets/{ticket_id}/reject")
+    def reject_ticket_refund(ticket_id: str, body: TicketRejectRequest) -> dict[str, Any]:
+        """Reject a Phase 2 refund_review ticket with a customer-visible reason."""
+        res = reject_refund_ticket(desk_obj, ticket_id, body.reason)
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=str(res.get("error", "Rejection failed.")))
+        ticket = desk_obj.get(ticket_id) if hasattr(desk_obj, "get") else None
+        log_event(
+            active_log,
+            "ticket_updated",
+            customer_id=(ticket or {}).get("customer_id"),
+            ticket_id=ticket_id,
+            status="resolved",
+        )
+        return res
 
     @app.get("/refunds")
     def get_refunds() -> list[dict[str, Any]]:

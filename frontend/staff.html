@@ -113,7 +113,7 @@
     }
     .stat strong { display: block; font-size: 1.25rem; color: var(--primary); margin-bottom: 2px; }
     .list {
-      max-height: 240px;
+      max-height: 420px;
       overflow-y: auto;
       font-size: 0.87rem;
       border: 1px solid var(--border);
@@ -121,8 +121,32 @@
       padding: 8px 12px;
       background: #fafbfc;
     }
-    .list-item { padding: 7px 0; border-bottom: 1px solid #e2e8f0; }
+    .list-item { padding: 10px 0; border-bottom: 1px solid #e2e8f0; }
     .list-item:last-child { border-bottom: none; }
+    .ticket-controls {
+      margin-top: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .ticket-controls input {
+      flex: 1;
+      min-width: 180px;
+      padding: 6px 9px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.84rem;
+    }
+    .staff-note {
+      margin-top: 4px;
+      font-size: 0.78rem;
+      color: #475569;
+      background: #f1f5f9;
+      padding: 4px 8px;
+      border-radius: 6px;
+      white-space: pre-wrap;
+    }
     .muted { color: var(--muted); font-size: 0.84rem; }
   </style>
 </head>
@@ -220,6 +244,159 @@
       });
     }
 
+    async function sendTicketReply(ticketId, container) {
+      const input = container.querySelector("input");
+      const text = input ? input.value.trim() : "";
+      if (!text) return;
+      const buttons = container.querySelectorAll("button");
+      buttons.forEach(b => { b.disabled = true; });
+      try {
+        const res = await fetch(`${apiBase()}/tickets/${encodeURIComponent(ticketId)}/reply`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text })
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || `HTTP ${res.status}`);
+        }
+        await refreshPanel();
+      } catch (err) {
+        alert(`Reply error: ${err.message}`);
+        buttons.forEach(b => { b.disabled = false; });
+      }
+    }
+
+    async function setTicketStatus(ticketId, status, container) {
+      const buttons = container.querySelectorAll("button");
+      buttons.forEach(b => { b.disabled = true; });
+      try {
+        const res = await fetch(`${apiBase()}/tickets/${encodeURIComponent(ticketId)}/status`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status })
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || `HTTP ${res.status}`);
+        }
+        await refreshPanel();
+      } catch (err) {
+        alert(`Status error: ${err.message}`);
+        buttons.forEach(b => { b.disabled = false; });
+      }
+    }
+
+    async function handleRefundTicket(ticketId, action, container) {
+      const input = container.querySelector("input");
+      const reason = input ? input.value.trim() : "";
+      const buttons = container.querySelectorAll("button");
+      buttons.forEach(b => { b.disabled = true; });
+      try {
+        const res = await fetch(`${apiBase()}/tickets/${encodeURIComponent(ticketId)}/${action}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: action === "reject" ? JSON.stringify({ reason: reason || "Rejected by staff" }) : undefined
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || `HTTP ${res.status}`);
+        }
+        await refreshPanel();
+      } catch (err) {
+        alert(`Refund ticket error: ${err.message}`);
+        buttons.forEach(b => { b.disabled = false; });
+      }
+    }
+
+    function renderTickets(tickets) {
+      const ticketsEl = document.getElementById("tickets-list");
+      const activeEl = document.activeElement;
+      if (activeEl && activeEl.tagName === "INPUT" && ticketsEl.contains(activeEl)) {
+        return; // Don't wipe out text while staff is typing a reply.
+      }
+      ticketsEl.innerHTML = "";
+      if (!tickets.length) {
+        ticketsEl.textContent = "No tickets yet.";
+        return;
+      }
+      tickets.forEach(t => {
+        const item = document.createElement("div");
+        item.className = "list-item";
+
+        const head = document.createElement("div");
+        const strong = document.createElement("strong");
+        strong.textContent = t.ticket_id;
+        head.appendChild(strong);
+        const meta = document.createTextNode(
+          ` [${t.priority || "normal"}]` +
+          (t.status ? ` (${t.status})` : "") +
+          (t.customer_id ? ` ${t.customer_id}` : "") +
+          ` ${t.reason || t.category || ""}: ${t.summary || ""}`
+        );
+        head.appendChild(meta);
+        item.appendChild(head);
+
+        if (t.internal_note) {
+          const note = document.createElement("div");
+          note.className = "staff-note";
+          note.textContent = `Internal note: ${t.internal_note}`;
+          item.appendChild(note);
+        }
+
+        if (t.staff_reply) {
+          const prevReply = document.createElement("div");
+          prevReply.className = "staff-note";
+          prevReply.textContent = `Last staff reply: ${t.staff_reply}`;
+          item.appendChild(prevReply);
+        }
+
+        if (t.status && t.status !== "closed" && t.status !== "resolved") {
+          const controls = document.createElement("div");
+          controls.className = "ticket-controls";
+
+          const input = document.createElement("input");
+          input.type = "text";
+          input.placeholder = t.refund_sku
+            ? "Optional rejection reason or reply..."
+            : "Type reply to customer...";
+          controls.appendChild(input);
+
+          const replyBtn = document.createElement("button");
+          replyBtn.type = "button";
+          replyBtn.textContent = "Send Reply";
+          replyBtn.onclick = () => sendTicketReply(t.ticket_id, controls);
+          controls.appendChild(replyBtn);
+
+          if (t.refund_sku) {
+            const approveBtn = document.createElement("button");
+            approveBtn.type = "button";
+            approveBtn.textContent = `Approve Rs ${t.refund_amount}`;
+            approveBtn.onclick = () => handleRefundTicket(t.ticket_id, "approve", controls);
+            controls.appendChild(approveBtn);
+
+            const rejectBtn = document.createElement("button");
+            rejectBtn.type = "button";
+            rejectBtn.className = "danger";
+            rejectBtn.textContent = "Reject";
+            rejectBtn.onclick = () => handleRefundTicket(t.ticket_id, "reject", controls);
+            controls.appendChild(rejectBtn);
+          } else {
+            const resolveBtn = document.createElement("button");
+            resolveBtn.type = "button";
+            resolveBtn.className = "secondary";
+            resolveBtn.textContent = "Resolve";
+            resolveBtn.onclick = () => setTicketStatus(t.ticket_id, "resolved", controls);
+            controls.appendChild(resolveBtn);
+          }
+
+          item.appendChild(controls);
+        }
+
+        ticketsEl.appendChild(item);
+      });
+    }
+
     async function refreshPanel() {
       try {
         const [pendingRes, ticketsRes, refundsRes, summaryRes] = await Promise.all([
@@ -239,10 +416,7 @@
           .map(([k, v]) => `<div class="stat"><strong>${v}</strong>${k}</div>`)
           .join("");
 
-        const ticketsEl = document.getElementById("tickets-list");
-        ticketsEl.innerHTML = tickets.length
-          ? tickets.map(t => `<div class="list-item"><strong>${t.ticket_id}</strong> [${t.priority}] ${t.category}: ${t.summary}</div>`).join("")
-          : "No tickets yet.";
+        renderTickets(tickets);
 
         const refundsEl = document.getElementById("refunds-list");
         refundsEl.innerHTML = refunds.length

@@ -105,3 +105,16 @@ def test_desk_tickets_appear_in_staff_tickets_endpoint(tmp_path: Path) -> None:
     assert len(rows) == 1
     assert rows[0]["ticket_id"] == "T-0001"
     assert rows[0]["summary"] == "Need staff help"
+
+    # Staff reply endpoint updates TicketDesk and becomes visible to the customer.
+    reply_resp = client.post("/tickets/T-0001/reply", json={"text": "Hi, I am checking this now."})
+    assert reply_resp.status_code == 200
+    assert reply_resp.json()["status"] == "waiting_on_customer"
+
+    tok = client.post("/api/login", json={"customer_id": "C-101", "last4": "4567"}).json()["token"]
+    my_tickets = client.get("/api/tickets", headers={"Authorization": f"Bearer {tok}"}).json()[
+        "tickets"
+    ]
+    assert my_tickets[0]["staff_reply"] == "Hi, I am checking this now."
+    assert my_tickets[0]["status"] == "waiting_on_customer"
+    assert "internal_note" not in my_tickets[0]

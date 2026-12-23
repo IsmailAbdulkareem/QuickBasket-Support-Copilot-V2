@@ -31,8 +31,12 @@ FastAPI serves `frontend/` at `/` (`index.html`) and `/staff.html` via `StaticFi
   - `GET /api/tickets`
   - `GET /api/chats` (list authenticated customer's own chats, newest first)
   - `GET /api/chats/{chat_id}` (load all messages for that customer's chat; 404/empty for another customer's chat)
-- Persistent SQLite table `chat_messages` (in `DB_PATH`, created by `copilot/api.py` or a small `ChatHistory` helper in `copilot/chat_store.py`):
+- Persistent SQLite table `chat_messages` (in `DB_PATH`, created by `copilot/api.py`):
   - `id`, `customer_id`, `chat_id`, `role` (`user`/`assistant`/`staff`), `text`, `sources_json`, `ticket_json`, `created_at`
+- Live staff takeover routing (`W6-b/c/d`):
+  - In `POST /api/chat`, if the customer has an active `asked_for_human` ticket with status `in_progress` or `waiting_on_customer` (staff has engaged), skip the AI model (unless `detect_handover` detects `safety` or `legal`, which still creates a separate ticket per `T7-b`), save the customer message into `chat_messages` with `ticket_json` pointing at that ticket and append it to the ticket thread (visible in `GET /tickets`), and return a polite `"Sent to our team"` reply.
+  - When staff call `POST /tickets/{ticket_id}/reply`, save the staff message into `chat_messages` (`role="staff"`) so both customer (`GET /api/chats/{chat_id}`, `pollStaffReplies`) and staff (`GET /tickets` -> `messages`) see the complete ordered thread!
+  - When staff mark the ticket `resolved`, takeover ends automatically and the next message goes to the AI again.
 
 - Staff endpoints called by `frontend/staff.html`:
   - `GET /tickets` (Phase 1 store + active Phase 2 `TicketDesk` tickets)
@@ -44,7 +48,7 @@ FastAPI serves `frontend/` at `/` (`index.html`) and `/staff.html` via `StaticFi
 | `sendChat(retryMsg)` | optional failed message obj | disables Send, shows `"typing…"`, sends `POST /api/chat` with 30s timeout, marks `"Not answered"` + `"Try again"` on failure/timeout | W2, W2-a/b/c/d, W3, W4, W6 |
 | `pollStaffReplies()` | none | polls `GET /api/tickets` every 5s and displays new/updated `staff_reply` bubbles directly in chat | W5-b |
 | `loadMyTickets()` | none | fetches `GET /api/tickets` and renders public ticket cards in `#my-tickets-view` | W5 |
-| `sendTicketReply(ticketId, container)` | id, DOM node | calls `POST /tickets/{ticket_id}/reply` and refreshes staff panel (skipping re-render while staff types) | W5-b |
+| `sendTicketReply(ticketId, container)` | id, DOM node | calls `POST /tickets/{ticket_id}/reply`, appends staff reply to ticket thread, and refreshes staff panel | W5-b, W6-c |
 | `setTicketStatus(ticketId, status, container)` | id, status, DOM node | calls `POST /tickets/{ticket_id}/status` | W5-b |
 | `handleRefundTicket(ticketId, action, container)` | id, approve/reject, DOM node | calls `POST /tickets/{ticket_id}/approve` or `/reject` | W5-b |
 | `newChat()` | none | resets `thread_id` and clears messages (previous chats stay saved in `"Chats"`) | W7, W7-c |

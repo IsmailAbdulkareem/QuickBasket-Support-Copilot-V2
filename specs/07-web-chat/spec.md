@@ -1,7 +1,7 @@
 # Spec: Customer web chat
 
 - Feature: 07 Customer web chat
-- Status: Done
+- Status: Checked
 
 > A spec says WHAT and WHY. Do not write code, file names or libraries here.
 
@@ -19,7 +19,7 @@ QuickBasket customers need a clean, mobile-friendly web chat page where they can
 - W3: Under each assistant answer that used help center results, the sources are displayed clearly.
 - W4: When a ticket is created or reused during chat, the chat displays its ticket number and status.
 - W5: A `"My tickets"` view lists the customer's tickets with status, summary, order ID (if any), and staff reply. Staff can reply to open tickets (and resolve, approve, or reject them) directly from the staff panel. New staff replies also appear live inside the customer's active chat window.
-- W6: A `"Talk to a person"` button hands the chat over to the support team (reason `asked_for_human`).
+- W6: A `"Talk to a person"` button hands the chat over to the support team (reason `asked_for_human`). Once staff reply to an active `asked_for_human` ticket, the AI assistant pauses for that customer's chat and routes all further customer messages directly to staff until staff mark the ticket `resolved` (or `closed`). Staff see every message in the conversation and can reply back and forth until resolved. Safety or legal reports are still escalated as their own separate tickets.
 - W7: A `"New chat"` button starts a fresh conversation thread while keeping previous chats available to reopen. Refreshing the page preserves the current chat and previous chats for the logged-in customer. A `"Log out"` button clears the session and hides all chat history until the customer logs back in. Only the logged-in customer's own chats are ever shown.
 - W8: The web page contains no API keys or secrets, communicates only with the QuickBasket backend, and works cleanly on a phone-sized screen.
 
@@ -36,6 +36,9 @@ QuickBasket customers need a clean, mobile-friendly web chat page where they can
 - W5-b: Given `T-0001` is open in the staff panel, when staff enter a reply and send it, then the reply is saved, status changes to `waiting_on_customer`, internal notes stay hidden from the customer, and the reply appears in both `"My tickets"` and the customer's live chat window.
 - W5-c: Given a help center lookup hits a temporary error, when the assistant replies, then it reports the help center is temporarily unavailable and offers a ticket instead of saying the topic does not exist; subsequent help questions trigger a fresh lookup instead of reusing a failed answer from chat history.
 - W6-a: Given `C-101` clicks `"Talk to a person"`, when the handover completes, then a support ticket number and status appear in the chat.
+- W6-b: Given `C-101` has an active `asked_for_human` ticket `T-0002` and staff replied `"hi how can we help you"`, when `C-101` sends `"hi i want to return my order"`, then the AI assistant does not reply; the message is saved and shown to staff on `T-0002`, and the customer sees confirmation that it was sent to our team on `T-0002`.
+- W6-c: Given staff send another reply on `T-0002`, when the customer's chat refreshes or polls, then the new reply appears live in the customer's chat window and staff can see both customer and staff messages in order.
+- W6-d: Given staff mark `T-0002` as `resolved`, when `C-101` sends a new message afterward, then the AI assistant handles it normally again.
 - W7-a: Given `C-101` has messages in the current chat, when she clicks `"New chat"`, then the message list clears and a new chat session begins; when she clicks `"Log out"`, then her token is invalidated and the login screen reappears.
 - W7-b: Given `C-101` sends messages in her active chat, when she refreshes the browser page while still logged in, then her full conversation history (messages, sources, ticket badges, and staff replies) reappears automatically.
 - W7-c: Given `C-101` had earlier chats before clicking `"New chat"` or refreshing, when she opens the `"Chats"` history list, then she can see all of her own previous chats (never another customer's chats) and click any chat to view its full history and continue chatting.
@@ -63,3 +66,4 @@ QuickBasket customers need a clean, mobile-friendly web chat page where they can
 - v2 (2026-12-23): refined W2 with 30-second timeout, failure handling (`"Not answered"` + `"Try again"`), no duplicate bubbles, and no auto-retry; added W2-b, W2-c, W2-d.
 - v3 (2026-12-23): added live staff replies in the staff panel and customer chat (`W5-b`) and fresh help-center lookup + error-vs-not-found distinction (`W5-c`).
 - v4 (2026-12-23): added persistent customer chat history across page refreshes, `"New chat"`, and restarts (`W7-b`, `W7-c`, `W7-d`), strictly isolated per customer.
+- v5 (2026-12-23): refined `W6` so once staff reply to an `asked_for_human` ticket, AI pauses and all messages flow directly between customer and staff until the ticket is marked `resolved` (`W6-b`, `W6-c`, `W6-d`).

@@ -15,8 +15,9 @@ FastAPI serves `frontend/` at `/` (`index.html`) and `/staff.html` via `StaticFi
 | File | New or changed | What it does |
 |---|---|---|
 | `frontend/index.html` | Changed | Customer page: login, chat, 30s timeout + `"typing…"` + `"Not answered"` + `"Try again"`, sources, ticket badge, `"My tickets"`, `"Talk to a person"`, `"New Chat"`, `"Log out"`, mobile 375px layout (`W1`–`W8`) |
-| `frontend/staff.html` | Unchanged / minor check | Existing staff panel kept separate from customer UI (`/pending`, `/approve`, `/tickets`, `/refunds`, `/logs/summary`, no keys, buttons disabled while loading) |
-| `copilot/api.py` | Changed | Mount `frontend/` static files at `/` (after all API routes) |
+| `frontend/staff.html` | Changed | Existing staff panel kept separate from customer UI (`/pending`, `/approve`, `/tickets`, `/refunds`, `/logs/summary`, same-origin API base, ticket reply/resolve/approve/reject controls, no keys, buttons disabled while loading) |
+| `copilot/api.py` | Changed | Mount `frontend/` static files at `/` (after all API routes); merge `TicketDesk` open tickets into `GET /tickets`; add `POST /tickets/{ticket_id}/reply`, `/status`, `/approve`, `/reject` |
+| `copilot/customer_agent.py` | Changed | Instruct assistant to call `search_help` fresh on help questions and distinguish tool errors from `"not found"` (`W5-c`) |
 | `tests/test_web_chat.py` | New | Automated checks that `frontend/` is served by FastAPI, contains zero secrets, and includes all `W1`–`W8` controls (while keeping all existing `tests/test_frontend.py` tests passing) |
 
 ## 3. Data
@@ -29,11 +30,19 @@ FastAPI serves `frontend/` at `/` (`index.html`) and `/staff.html` via `StaticFi
   - `POST /api/chat` (30s `AbortController` timeout)
   - `GET /api/tickets`
 
+- Staff endpoints called by `frontend/staff.html`:
+  - `GET /tickets` (Phase 1 store + active Phase 2 `TicketDesk` tickets)
+  - `POST /tickets/{ticket_id}/reply`, `POST /tickets/{ticket_id}/status`, `POST /tickets/{ticket_id}/approve`, `POST /tickets/{ticket_id}/reject`
+
 ## 4. Functions
 | Function | Input | Output | Rules |
 |---|---|---|---|
 | `sendChat(retryMsg)` | optional failed message obj | disables Send, shows `"typing…"`, sends `POST /api/chat` with 30s timeout, marks `"Not answered"` + `"Try again"` on failure/timeout | W2, W2-a/b/c/d, W3, W4, W6 |
+| `pollStaffReplies()` | none | polls `GET /api/tickets` every 5s and displays new/updated `staff_reply` bubbles directly in chat | W5-b |
 | `loadMyTickets()` | none | fetches `GET /api/tickets` and renders public ticket cards in `#my-tickets-view` | W5 |
+| `sendTicketReply(ticketId, container)` | id, DOM node | calls `POST /tickets/{ticket_id}/reply` and refreshes staff panel (skipping re-render while staff types) | W5-b |
+| `setTicketStatus(ticketId, status, container)` | id, status, DOM node | calls `POST /tickets/{ticket_id}/status` | W5-b |
+| `handleRefundTicket(ticketId, action, container)` | id, approve/reject, DOM node | calls `POST /tickets/{ticket_id}/approve` or `/reject` | W5-b |
 | `newChat()` | none | resets `thread_id` and clears messages | W7 |
 | `logout()` | none | calls `POST /api/logout`, clears session, shows login | W7 |
 

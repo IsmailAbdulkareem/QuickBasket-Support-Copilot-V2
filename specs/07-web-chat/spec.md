@@ -18,7 +18,7 @@ QuickBasket customers need a clean, mobile-friendly web chat page where they can
 - W2: A chat screen displays the conversation history, a message input box, and a Send button. While the assistant is responding, the Send button is disabled and a `"typing…"` indicator is shown. Waiting ends when a reply arrives, the request fails, or 30 seconds pass. If there is no reply, the indicator disappears, Send is enabled again, and the customer's message stays in the chat marked `"Not answered"` with a `"Try again"` button. The page never resends a message by itself.
 - W3: Under each assistant answer that used help center results, the sources are displayed clearly.
 - W4: When a ticket is created or reused during chat, the chat displays its ticket number and status.
-- W5: A `"My tickets"` view lists the customer's tickets with status, summary, order ID (if any), and staff reply.
+- W5: A `"My tickets"` view lists the customer's tickets with status, summary, order ID (if any), and staff reply. Staff can reply to open tickets (and resolve, approve, or reject them) directly from the staff panel. New staff replies also appear live inside the customer's active chat window.
 - W6: A `"Talk to a person"` button hands the chat over to the support team (reason `asked_for_human`).
 - W7: A `"New chat"` button starts a fresh conversation thread. A `"Log out"` button clears the session and returns to the login screen.
 - W8: The web page contains no API keys or secrets, communicates only with the QuickBasket backend, and works cleanly on a phone-sized screen.
@@ -33,6 +33,8 @@ QuickBasket customers need a clean, mobile-friendly web chat page where they can
 - W3-a: Given `C-101` asks `"Can I pay with card?"` and the backend returns sources including `Payment methods › Card on delivery`, when the reply renders, then the source text appears beneath that answer.
 - W4-a: Given a ticket `T-0001` (`open`) is returned with a chat reply, when the message renders, then a ticket badge showing `T-0001` and `open` is displayed.
 - W5-a: Given staff replied to `T-0001` from the terminal staff desk, when `C-101` opens `"My tickets"`, then `T-0001`, its status, and the staff reply are displayed (never internal notes).
+- W5-b: Given `T-0001` is open in the staff panel, when staff enter a reply and send it, then the reply is saved, status changes to `waiting_on_customer`, internal notes stay hidden from the customer, and the reply appears in both `"My tickets"` and the customer's live chat window.
+- W5-c: Given a help center lookup hits a temporary error, when the assistant replies, then it reports the help center is temporarily unavailable and offers a ticket instead of saying the topic does not exist; subsequent help questions trigger a fresh lookup instead of reusing a failed answer from chat history.
 - W6-a: Given `C-101` clicks `"Talk to a person"`, when the handover completes, then a support ticket number and status appear in the chat.
 - W7-a: Given `C-101` has messages in the current chat, when she clicks `"New chat"`, then the message list clears and a new chat session begins; when she clicks `"Log out"`, then her token is invalidated and the login screen reappears.
 - W8-a: Given someone inspects all web assets in browser developer tools, when searching for API keys or secrets, then none exist and all requests go only to the backend; on a 375px-wide phone screen, the layout remains readable with no horizontal overflow.
@@ -56,3 +58,4 @@ QuickBasket customers need a clean, mobile-friendly web chat page where they can
 ## 8. Change log
 - v1 (2026-12-23): first version
 - v2 (2026-12-23): refined W2 with 30-second timeout, failure handling (`"Not answered"` + `"Try again"`), no duplicate bubbles, and no auto-retry; added W2-b, W2-c, W2-d.
+- v3 (2026-12-23): added live staff replies in the staff panel and customer chat (`W5-b`) and fresh help-center lookup + error-vs-not-found distinction (`W5-c`).

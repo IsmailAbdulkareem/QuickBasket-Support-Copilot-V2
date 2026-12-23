@@ -16,4 +16,5 @@
   - [ ] Reply from staff desk shows in `"My tickets"` (`W5-a` — `GET /api/tickets` & `GET /tickets` verified live; confirm staff reply in browser)
   - [x] `"New Chat"` clears chat; `"Log out"` clears session (`W7-a` — logout `200` -> `401` verified live)
   - [x] No API keys in `frontend/index.html` or `frontend/staff.html`; 375px responsive CSS present (`W8-a` — automated scan passed; visually confirm 375px in DevTools)
-- [x] Last: Update `README.md` with how to start the web chat, run `uv run pytest` (119 passed), commit and push | Done when: all tests are green and pushed.
+- [x] 4 (W5-b, W5-c): Sync live staff ticket reply controls (`staff.html`, `/tickets/{id}/reply|status|approve|reject`), live customer chat reply polling (`index.html`), same-origin `staff.html` API base, `GET /tickets` merging `TicketDesk`, and fresh `search_help` + error-vs-not-found instruction (`customer_agent.py`) | Files: `copilot/api.py`, `copilot/customer_agent.py`, `frontend/staff.html`, `frontend/index.html`, `tests/test_web_chat.py` | Done when: full `uv run pytest` passes green (119 passed).
+- [x] Last: Update `README.md` with how to start the web chat, run `uv run pytest` (119 passed), sync specs, commit and push | Done when: all tests are green and pushed.

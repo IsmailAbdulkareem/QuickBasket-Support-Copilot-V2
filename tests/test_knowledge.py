@@ -158,3 +158,19 @@ def test_K8_pinecone_failure_returns_error_without_crashing() -> None:
     assert res["results"] == []
     assert res["error"] is not None
     assert "Pinecone" in res["error"] or "unreachable" in res["error"]
+
+
+def test_K5b_cli_rebuild_index_invokes_build_index(monkeypatch: object, capsys: object) -> None:
+    """K5-b: CLI rebuild-index builds the help index and prints pages and chunks."""
+    import copilot.cli as cli_mod
+
+    pc = fake_pinecone()
+    emb = fake_embeddings()
+    monkeypatch.setattr(cli_mod, "get_vector_client", lambda: pc)  # type: ignore[attr-defined]
+    monkeypatch.setattr(cli_mod, "get_embeddings", lambda: emb)  # type: ignore[attr-defined]
+
+    exit_code = cli_mod.main(["rebuild-index"])
+    out = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert exit_code == 0
+    assert "20 pages" in out
+    assert "chunks" in out

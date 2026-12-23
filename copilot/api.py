@@ -1,13 +1,17 @@
 """FastAPI backend for QuickBasket Phase 1 staff routes and Phase 2 customer assistant (A1, A2, A8 to A12)."""
 
+from datetime import datetime
+import json
 import os
 from pathlib import Path
 import secrets
+import sqlite3
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
 from langgraph.types import Command
 from langchain_core.messages import AIMessage
 from pydantic import BaseModel, Field
@@ -23,7 +27,12 @@ from copilot.customer_agent import (
 from copilot.knowledge import HelpSearch
 from copilot.logs import log_event, summarize_logs
 from copilot.store import Store
-from copilot.tickets import REASONS, detect_handover
+from copilot.tickets import (
+    REASONS,
+    approve_refund_ticket,
+    detect_handover,
+    reject_refund_ticket,
+)
 
 
 class _InMemoryFallbackDesk:
@@ -74,6 +83,153 @@ class _InMemoryFallbackDesk:
         ]
 
 
+class _ChatHistoryStore:
+    """SQLite-backed customer chat message history isolated by customer_id (W7-b/c/d)."""
+
+    def __init__(self, db_path: str | Path = ":memory:") -> None:
+        self.db_path = str(db_path)
+        if self.db_path != ":memory:":
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        with self._conn:
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS chat_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    customer_id TEXT NOT NULL,
+                    chat_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    sources_json TEXT NOT NULL DEFAULT '[]',
+                    ticket_json TEXT,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+
+    def add(
+        self,
+        customer_id: str,
+        chat_id: str,
+        role: str,
+        text: str,
+        sources: list[str] | None = None,
+        ticket: dict[str, Any] | None = None,
+    ) -> None:
+        now = datetime.now().replace(microsecond=0).isoformat()
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO chat_messages (
+                    customer_id, chat_id, role, text, sources_json, ticket_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    customer_id,
+                    chat_id,
+                    role,
+                    text,
+                    json.dumps(sources or [], ensure_ascii=False),
+                    json.dumps(ticket, ensure_ascii=False) if ticket else None,
+                    now,
+                ),
+            )
+
+    def list_chats(self, customer_id: str) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            """
+            SELECT
+                chat_id,
+                COUNT(*) AS message_count,
+                MAX(id) AS last_id,
+                MAX(created_at) AS updated_at,
+                (
+                    SELECT m2.text FROM chat_messages m2
+                    WHERE m2.customer_id = chat_messages.customer_id
+                      AND m2.chat_id = chat_messages.chat_id
+                      AND m2.role = 'user'
+                    ORDER BY m2.id ASC
+                    LIMIT 1
+                ) AS title
+            FROM chat_messages
+            WHERE customer_id = ?
+            GROUP BY chat_id
+            ORDER BY last_id DESC
+            """,
+            (customer_id,),
+        ).fetchall()
+        return [
+            {
+                "chat_id": str(row["chat_id"]),
+                "title": str(row["title"] or "Chat")[:80],
+                "message_count": int(row["message_count"]),
+                "updated_at": str(row["updated_at"] or ""),
+            }
+            for row in rows
+        ]
+
+    def get_messages(self, customer_id: str, chat_id: str) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            """
+            SELECT id, role, text, sources_json, ticket_json, created_at
+            FROM chat_messages
+            WHERE customer_id = ? AND chat_id = ?
+            ORDER BY id ASC
+            """,
+            (customer_id, chat_id),
+        ).fetchall()
+        return [
+            {
+                "id": str(row["id"]),
+                "role": str(row["role"]),
+                "text": str(row["text"]),
+                "sources": json.loads(row["sources_json"] or "[]"),
+                "ticket": json.loads(row["ticket_json"]) if row["ticket_json"] else None,
+                "created_at": str(row["created_at"]),
+                "failed": False,
+            }
+            for row in rows
+        ]
+
+    def get_messages_for_ticket(self, ticket_id: str) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            """
+            SELECT id, role, text, ticket_json, created_at
+            FROM chat_messages
+            WHERE ticket_json IS NOT NULL
+              AND json_extract(ticket_json, '$.ticket_id') = ?
+              AND role IN ('user', 'staff')
+            ORDER BY id ASC
+            """,
+            (ticket_id,),
+        ).fetchall()
+        return [
+            {
+                "id": str(row["id"]),
+                "role": str(row["role"]),
+                "text": str(row["text"]),
+                "created_at": str(row["created_at"]),
+            }
+            for row in rows
+        ]
+
+    def find_chat_id_for_ticket(self, customer_id: str, ticket_id: str) -> str | None:
+        row = self._conn.execute(
+            """
+            SELECT chat_id
+            FROM chat_messages
+            WHERE customer_id = ?
+              AND ticket_json IS NOT NULL
+              AND json_extract(ticket_json, '$.ticket_id') = ?
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (customer_id, ticket_id),
+        ).fetchone()
+        return str(row["chat_id"]) if row is not None else None
+
+
 def _default_desk() -> Any:
     """Use SQLite TicketDesk when available, otherwise an in-memory fallback."""
     try:
@@ -97,6 +253,24 @@ class ApproveRequest(BaseModel):
 
     thread_id: str = Field(min_length=1)
     decision: Literal["approve", "reject"]
+    reason: str = ""
+
+
+class TicketReplyRequest(BaseModel):
+    """Payload for staff replying to a customer ticket."""
+
+    text: str = Field(min_length=1)
+
+
+class TicketStatusRequest(BaseModel):
+    """Payload for staff updating a ticket status."""
+
+    status: str = Field(min_length=1)
+
+
+class TicketRejectRequest(BaseModel):
+    """Payload for staff rejecting a refund ticket."""
+
     reason: str = ""
 
 
@@ -160,7 +334,14 @@ def create_app(
     store_obj = (
         store if store is not None else Store(data_dir="data", today=store_today(), db_path=db_path)
     )
-    desk_obj = desk if desk is not None else _default_desk()
+    if desk is not None:
+        desk_obj = desk
+    elif store is not None and getattr(store, "_db_conn", None) is None:
+        desk_obj = _InMemoryFallbackDesk()
+    else:
+        desk_obj = _default_desk()
+    history_db_path = getattr(desk_obj, "db_path", ":memory:")
+    chat_history = _ChatHistoryStore(db_path=history_db_path)
     customers_map = customers if customers is not None else load_customers("data/customers.json")
     active_log = Path(log_path)
     origin = (
@@ -269,17 +450,63 @@ def create_app(
         sessions.pop(token, None)
         return {"ok": True}
 
+    def _active_staff_takeover(customer_id: str) -> dict[str, Any] | None:
+        if not hasattr(desk_obj, "open_tickets"):
+            return None
+        for t in desk_obj.open_tickets():
+            if (
+                t.get("customer_id") == customer_id
+                and t.get("reason") == "asked_for_human"
+                and t.get("status") in ("in_progress", "waiting_on_customer")
+            ):
+                return t
+        return None
+
     @app.post("/api/chat")
     def api_chat(
         body: CustomerChatRequest,
         auth: tuple[str, dict[str, str]] = Depends(_require_session),
     ) -> dict[str, Any]:
-        """Send one chat message for the authenticated customer (A3, A8, A9, A11)."""
+        """Send one chat message for the authenticated customer (A3, A8, A9, A11, W6-b)."""
         _, session = auth
         customer_id = session["customer_id"]
         try:
             handover_ticket: dict[str, str] | None = None
             handover_reason = detect_handover(body.message)
+
+            # W6-b: While staff are actively handling an asked_for_human ticket, pause AI
+            # and route all messages straight to staff (unless safety/legal triggers a new ticket).
+            if handover_reason not in ("safety", "legal"):
+                takeover = _active_staff_takeover(customer_id)
+                if takeover is not None:
+                    tid = str(takeover["ticket_id"])
+                    tstatus = str(takeover.get("status", "waiting_on_customer"))
+                    ticket_ref = {"ticket_id": tid, "status": tstatus}
+                    chat_history.add(
+                        customer_id,
+                        body.chat_id,
+                        "user",
+                        body.message,
+                        ticket=ticket_ref,
+                    )
+                    log_event(
+                        active_log,
+                        "message_in",
+                        thread_id=f"{customer_id}:{body.chat_id}",
+                        customer_id=customer_id,
+                        text=body.message,
+                        chars=len(body.message),
+                    )
+                    return {
+                        "chat_id": body.chat_id,
+                        "reply": (
+                            f"Sent to our team on Ticket {tid} ({tstatus}). "
+                            "Please wait here for a staff reply."
+                        ),
+                        "sources": [],
+                        "ticket": ticket_ref,
+                    }
+
             if handover_reason is not None:
                 created = desk_obj.create(
                     customer_id=customer_id,
@@ -319,6 +546,15 @@ def create_app(
                         f"{reply}\n\nTicket {tid} ({tstatus}). "
                         "Our team replies within 24 hours."
                     ).strip()
+            chat_history.add(customer_id, body.chat_id, "user", body.message, ticket=ticket)
+            chat_history.add(
+                customer_id,
+                body.chat_id,
+                "assistant",
+                reply,
+                sources=out["sources"],
+                ticket=ticket,
+            )
             return {
                 "chat_id": body.chat_id,
                 "reply": reply,
@@ -351,6 +587,26 @@ def create_app(
         """Return tickets belonging to the logged-in customer (A8, T10)."""
         _, session = auth
         return {"tickets": desk_obj.for_customer(session["customer_id"])}
+
+    @app.get("/api/chats")
+    def api_chats(
+        auth: tuple[str, dict[str, str]] = Depends(_require_session),
+    ) -> dict[str, list[dict[str, Any]]]:
+        """List all saved chats belonging to the logged-in customer (W7-c, W7-d)."""
+        _, session = auth
+        return {"chats": chat_history.list_chats(session["customer_id"])}
+
+    @app.get("/api/chats/{chat_id}")
+    def api_chat_messages(
+        chat_id: str,
+        auth: tuple[str, dict[str, str]] = Depends(_require_session),
+    ) -> dict[str, Any]:
+        """Return saved messages for one chat belonging to the logged-in customer (W7-b, W7-d)."""
+        _, session = auth
+        return {
+            "chat_id": chat_id,
+            "messages": chat_history.get_messages(session["customer_id"], chat_id),
+        }
 
     # --- Phase 1 Staff API routes (preserved for backward compatibility) ---
 
@@ -427,8 +683,96 @@ def create_app(
 
     @app.get("/tickets")
     def get_tickets() -> list[dict[str, Any]]:
-        """Return all tickets created in this API's store."""
-        return store_obj.list_tickets()
+        """Return tickets from both the Phase 1 store and Phase 2 TicketDesk with live threads."""
+        combined: list[dict[str, Any]] = list(store_obj.list_tickets())
+        seen_ids = {str(t.get("ticket_id")) for t in combined}
+        if hasattr(desk_obj, "open_tickets"):
+            for t in desk_obj.open_tickets():
+                tid = str(t.get("ticket_id"))
+                if tid not in seen_ids:
+                    entry = dict(t)
+                    entry["messages"] = chat_history.get_messages_for_ticket(tid)
+                    combined.append(entry)
+                    seen_ids.add(tid)
+        return combined
+
+    @app.post("/tickets/{ticket_id}/reply")
+    def reply_to_ticket(ticket_id: str, body: TicketReplyRequest) -> dict[str, Any]:
+        """Save a staff reply on a TicketDesk ticket (status -> waiting_on_customer)."""
+        if not hasattr(desk_obj, "reply"):
+            raise HTTPException(status_code=400, detail="Ticket replies are unavailable.")
+        res = desk_obj.reply(ticket_id, body.text)
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=str(res.get("error", "Reply failed.")))
+        ticket = desk_obj.get(ticket_id) if hasattr(desk_obj, "get") else None
+        cid = str((ticket or {}).get("customer_id", ""))
+        if cid:
+            target_chat_id = chat_history.find_chat_id_for_ticket(cid, ticket_id) or ticket_id
+            chat_history.add(
+                cid,
+                target_chat_id,
+                "staff",
+                body.text.strip(),
+                ticket={"ticket_id": ticket_id, "status": "waiting_on_customer"},
+            )
+        log_event(
+            active_log,
+            "ticket_updated",
+            customer_id=cid or None,
+            ticket_id=ticket_id,
+            status=(ticket or {}).get("status", "waiting_on_customer"),
+        )
+        return {"ok": True, "ticket_id": ticket_id, "status": "waiting_on_customer"}
+
+    @app.post("/tickets/{ticket_id}/status")
+    def update_ticket_status(ticket_id: str, body: TicketStatusRequest) -> dict[str, Any]:
+        """Update a TicketDesk ticket status following T3 transitions."""
+        if not hasattr(desk_obj, "set_status"):
+            raise HTTPException(status_code=400, detail="Ticket status updates are unavailable.")
+        res = desk_obj.set_status(ticket_id, body.status)
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=str(res.get("error", "Invalid status.")))
+        ticket = desk_obj.get(ticket_id) if hasattr(desk_obj, "get") else None
+        log_event(
+            active_log,
+            "ticket_updated",
+            customer_id=(ticket or {}).get("customer_id"),
+            ticket_id=ticket_id,
+            status=body.status,
+        )
+        return {"ok": True, "ticket_id": ticket_id, "status": body.status}
+
+    @app.post("/tickets/{ticket_id}/approve")
+    def approve_ticket_refund(ticket_id: str) -> dict[str, Any]:
+        """Approve a Phase 2 refund_review ticket (re-checks refund rules)."""
+        res = approve_refund_ticket(desk_obj, store_obj, ticket_id)
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=str(res.get("error", "Approval failed.")))
+        ticket = desk_obj.get(ticket_id) if hasattr(desk_obj, "get") else None
+        log_event(
+            active_log,
+            "refund_paid",
+            customer_id=(ticket or {}).get("customer_id"),
+            refund_id=res.get("refund_id"),
+            amount=res.get("amount"),
+        )
+        return res
+
+    @app.post("/tickets/{ticket_id}/reject")
+    def reject_ticket_refund(ticket_id: str, body: TicketRejectRequest) -> dict[str, Any]:
+        """Reject a Phase 2 refund_review ticket with a customer-visible reason."""
+        res = reject_refund_ticket(desk_obj, ticket_id, body.reason)
+        if not res.get("ok"):
+            raise HTTPException(status_code=400, detail=str(res.get("error", "Rejection failed.")))
+        ticket = desk_obj.get(ticket_id) if hasattr(desk_obj, "get") else None
+        log_event(
+            active_log,
+            "ticket_updated",
+            customer_id=(ticket or {}).get("customer_id"),
+            ticket_id=ticket_id,
+            status="resolved",
+        )
+        return res
 
     @app.get("/refunds")
     def get_refunds() -> list[dict[str, Any]]:
@@ -439,5 +783,9 @@ def create_app(
     def get_logs_summary() -> dict[str, int]:
         """Return the JSON Lines log summary."""
         return summarize_logs(active_log)
+
+    frontend_dir = Path(__file__).resolve().parent.parent / "frontend"
+    if frontend_dir.is_dir():
+        app.mount("/", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
 
     return app

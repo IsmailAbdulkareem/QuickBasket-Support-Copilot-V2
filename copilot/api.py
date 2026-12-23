@@ -192,6 +192,43 @@ class _ChatHistoryStore:
             for row in rows
         ]
 
+    def get_messages_for_ticket(self, ticket_id: str) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            """
+            SELECT id, role, text, ticket_json, created_at
+            FROM chat_messages
+            WHERE ticket_json IS NOT NULL
+              AND json_extract(ticket_json, '$.ticket_id') = ?
+              AND role IN ('user', 'staff')
+            ORDER BY id ASC
+            """,
+            (ticket_id,),
+        ).fetchall()
+        return [
+            {
+                "id": str(row["id"]),
+                "role": str(row["role"]),
+                "text": str(row["text"]),
+                "created_at": str(row["created_at"]),
+            }
+            for row in rows
+        ]
+
+    def find_chat_id_for_ticket(self, customer_id: str, ticket_id: str) -> str | None:
+        row = self._conn.execute(
+            """
+            SELECT chat_id
+            FROM chat_messages
+            WHERE customer_id = ?
+              AND ticket_json IS NOT NULL
+              AND json_extract(ticket_json, '$.ticket_id') = ?
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (customer_id, ticket_id),
+        ).fetchone()
+        return str(row["chat_id"]) if row is not None else None
+
 
 def _default_desk() -> Any:
     """Use SQLite TicketDesk when available, otherwise an in-memory fallback."""
@@ -408,17 +445,63 @@ def create_app(
         sessions.pop(token, None)
         return {"ok": True}
 
+    def _active_staff_takeover(customer_id: str) -> dict[str, Any] | None:
+        if not hasattr(desk_obj, "open_tickets"):
+            return None
+        for t in desk_obj.open_tickets():
+            if (
+                t.get("customer_id") == customer_id
+                and t.get("reason") == "asked_for_human"
+                and t.get("status") in ("in_progress", "waiting_on_customer")
+            ):
+                return t
+        return None
+
     @app.post("/api/chat")
     def api_chat(
         body: CustomerChatRequest,
         auth: tuple[str, dict[str, str]] = Depends(_require_session),
     ) -> dict[str, Any]:
-        """Send one chat message for the authenticated customer (A3, A8, A9, A11)."""
+        """Send one chat message for the authenticated customer (A3, A8, A9, A11, W6-b)."""
         _, session = auth
         customer_id = session["customer_id"]
         try:
             handover_ticket: dict[str, str] | None = None
             handover_reason = detect_handover(body.message)
+
+            # W6-b: While staff are actively handling an asked_for_human ticket, pause AI
+            # and route all messages straight to staff (unless safety/legal triggers a new ticket).
+            if handover_reason not in ("safety", "legal"):
+                takeover = _active_staff_takeover(customer_id)
+                if takeover is not None:
+                    tid = str(takeover["ticket_id"])
+                    tstatus = str(takeover.get("status", "waiting_on_customer"))
+                    ticket_ref = {"ticket_id": tid, "status": tstatus}
+                    chat_history.add(
+                        customer_id,
+                        body.chat_id,
+                        "user",
+                        body.message,
+                        ticket=ticket_ref,
+                    )
+                    log_event(
+                        active_log,
+                        "message_in",
+                        thread_id=f"{customer_id}:{body.chat_id}",
+                        customer_id=customer_id,
+                        text=body.message,
+                        chars=len(body.message),
+                    )
+                    return {
+                        "chat_id": body.chat_id,
+                        "reply": (
+                            f"Sent to our team on Ticket {tid} ({tstatus}). "
+                            "Please wait here for a staff reply."
+                        ),
+                        "sources": [],
+                        "ticket": ticket_ref,
+                    }
+
             if handover_reason is not None:
                 created = desk_obj.create(
                     customer_id=customer_id,
@@ -458,7 +541,7 @@ def create_app(
                         f"{reply}\n\nTicket {tid} ({tstatus}). "
                         "Our team replies within 24 hours."
                     ).strip()
-            chat_history.add(customer_id, body.chat_id, "user", body.message)
+            chat_history.add(customer_id, body.chat_id, "user", body.message, ticket=ticket)
             chat_history.add(
                 customer_id,
                 body.chat_id,
@@ -595,14 +678,17 @@ def create_app(
 
     @app.get("/tickets")
     def get_tickets() -> list[dict[str, Any]]:
-        """Return tickets from both the Phase 1 store and Phase 2 TicketDesk."""
+        """Return tickets from both the Phase 1 store and Phase 2 TicketDesk with live threads."""
         combined: list[dict[str, Any]] = list(store_obj.list_tickets())
         seen_ids = {str(t.get("ticket_id")) for t in combined}
         if hasattr(desk_obj, "open_tickets"):
             for t in desk_obj.open_tickets():
-                if str(t.get("ticket_id")) not in seen_ids:
-                    combined.append(t)
-                    seen_ids.add(str(t.get("ticket_id")))
+                tid = str(t.get("ticket_id"))
+                if tid not in seen_ids:
+                    entry = dict(t)
+                    entry["messages"] = chat_history.get_messages_for_ticket(tid)
+                    combined.append(entry)
+                    seen_ids.add(tid)
         return combined
 
     @app.post("/tickets/{ticket_id}/reply")
@@ -614,10 +700,20 @@ def create_app(
         if not res.get("ok"):
             raise HTTPException(status_code=400, detail=str(res.get("error", "Reply failed.")))
         ticket = desk_obj.get(ticket_id) if hasattr(desk_obj, "get") else None
+        cid = str((ticket or {}).get("customer_id", ""))
+        if cid:
+            target_chat_id = chat_history.find_chat_id_for_ticket(cid, ticket_id) or ticket_id
+            chat_history.add(
+                cid,
+                target_chat_id,
+                "staff",
+                body.text.strip(),
+                ticket={"ticket_id": ticket_id, "status": "waiting_on_customer"},
+            )
         log_event(
             active_log,
             "ticket_updated",
-            customer_id=(ticket or {}).get("customer_id"),
+            customer_id=cid or None,
             ticket_id=ticket_id,
             status=(ticket or {}).get("status", "waiting_on_customer"),
         )

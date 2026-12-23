@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
 
 from copilot.api import create_app
 from copilot.customer_agent import load_customers
@@ -118,3 +119,66 @@ def test_desk_tickets_appear_in_staff_tickets_endpoint(tmp_path: Path) -> None:
     assert my_tickets[0]["staff_reply"] == "Hi, I am checking this now."
     assert my_tickets[0]["status"] == "waiting_on_customer"
     assert "internal_note" not in my_tickets[0]
+
+
+def test_W7_b_c_d_persistent_chat_history_and_isolation(tmp_path: Path) -> None:
+    """W7-b/c/d: Chat history persists in SQLite across restart and is strictly per customer."""
+    db_file = tmp_path / "qb_chat.db"
+    cl = fake_pinecone()
+    emb = fake_embeddings()
+    build_index(cl, emb)
+    search = HelpSearch(cl, emb, min_score=0.2)
+    customers = load_customers("data/customers.json")
+
+    app1 = create_app(
+        model=ScriptedChatModel(
+            responses=[
+                AIMessage(content="Order QB-1001 was delivered."),
+                AIMessage(content="Sure, happy to help with a new chat!"),
+            ]
+        ),
+        store=Store(data_dir="data", today="2026-12-21", db_path=db_file),
+        desk=TicketDesk(db_path=db_file),
+        search=search,
+        customers=customers,
+        log_path=tmp_path / "copilot.jsonl",
+    )
+    c1 = TestClient(app1)
+    tok1 = c1.post("/api/login", json={"customer_id": "C-101", "last4": "4567"}).json()["token"]
+    h1 = {"Authorization": f"Bearer {tok1}"}
+
+    c1.post("/api/chat", headers=h1, json={"chat_id": "chat-a", "message": "Where is QB-1001?"})
+    c1.post("/api/chat", headers=h1, json={"chat_id": "chat-b", "message": "Second chat hello"})
+
+    # Simulate restart with a fresh FastAPI app reading the same SQLite DB
+    app2 = create_app(
+        model=ScriptedChatModel(responses=[]),
+        store=Store(data_dir="data", today="2026-12-21", db_path=db_file),
+        desk=TicketDesk(db_path=db_file),
+        search=search,
+        customers=customers,
+        log_path=tmp_path / "copilot.jsonl",
+    )
+    c2 = TestClient(app2)
+
+    assert c2.get("/api/chats").status_code == 401
+    tok1_new = c2.post("/api/login", json={"customer_id": "C-101", "last4": "4567"}).json()["token"]
+    h1_new = {"Authorization": f"Bearer {tok1_new}"}
+
+    chats_res = c2.get("/api/chats", headers=h1_new)
+    assert chats_res.status_code == 200
+    chat_ids = [ch["chat_id"] for ch in chats_res.json()["chats"]]
+    assert set(chat_ids) == {"chat-a", "chat-b"}
+
+    detail_res = c2.get("/api/chats/chat-a", headers=h1_new)
+    assert detail_res.status_code == 200
+    msgs = detail_res.json()["messages"]
+    assert len(msgs) == 2
+    assert msgs[0]["role"] == "user" and msgs[0]["text"] == "Where is QB-1001?"
+    assert msgs[1]["role"] == "assistant" and "QB-1001" in msgs[1]["text"]
+
+    # W7-d: Another customer (C-103) must never see C-101's chats
+    tok3 = c2.post("/api/login", json={"customer_id": "C-103", "last4": "6789"}).json()["token"]
+    h3 = {"Authorization": f"Bearer {tok3}"}
+    assert c2.get("/api/chats", headers=h3).json()["chats"] == []
+    assert c2.get("/api/chats/chat-a", headers=h3).json()["messages"] == []

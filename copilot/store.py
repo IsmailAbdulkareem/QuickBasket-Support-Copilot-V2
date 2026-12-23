@@ -4,6 +4,7 @@ from datetime import date
 import json
 from pathlib import Path
 import re
+import sqlite3
 
 from copilot.config import store_today
 from copilot.safety import mask_pii
@@ -64,7 +65,12 @@ def _mask_phone(phone: str) -> str:
 class Store:
     """Isolated QuickBasket store holding read-only catalog/orders and per-instance refunds/tickets."""
 
-    def __init__(self, data_dir: str | Path = "data", today: str | None = None) -> None:
+    def __init__(
+        self,
+        data_dir: str | Path = "data",
+        today: str | None = None,
+        db_path: str | Path | None = None,
+    ) -> None:
         base_dir = Path(data_dir)
         today_str = today if today is not None else store_today()
         self._today = date.fromisoformat(today_str)
@@ -78,6 +84,53 @@ class Store:
         self._products: dict[str, dict] = {product["sku"]: product for product in products_list}
         self._refunds: list[dict] = []
         self._tickets: list[dict] = []
+        self._db_conn: sqlite3.Connection | None = None
+        if db_path is not None:
+            db_str = str(db_path)
+            if db_str != ":memory:":
+                Path(db_str).parent.mkdir(parents=True, exist_ok=True)
+            self._db_conn = sqlite3.connect(db_str, check_same_thread=False)
+            self._db_conn.row_factory = sqlite3.Row
+            self._init_db()
+            self._load_from_db()
+
+    def _init_db(self) -> None:
+        assert self._db_conn is not None
+        with self._db_conn:
+            self._db_conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS refunds (
+                    refund_id TEXT PRIMARY KEY,
+                    order_id TEXT NOT NULL,
+                    sku TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    amount INTEGER NOT NULL
+                )
+                """
+            )
+            self._db_conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS store_tickets (
+                    ticket_id TEXT PRIMARY KEY,
+                    summary TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    priority TEXT NOT NULL,
+                    order_id TEXT
+                )
+                """
+            )
+
+    def _load_from_db(self) -> None:
+        assert self._db_conn is not None
+        refund_rows = self._db_conn.execute(
+            "SELECT refund_id, order_id, sku, reason, amount FROM refunds ORDER BY rowid ASC"
+        ).fetchall()
+        self._refunds = [dict(row) for row in refund_rows]
+
+        ticket_rows = self._db_conn.execute(
+            "SELECT ticket_id, summary, category, priority, order_id FROM store_tickets ORDER BY rowid ASC"
+        ).fetchall()
+        self._tickets = [dict(row) for row in ticket_rows]
 
     def get_order(self, order_id: str) -> dict | None:
         """Return a masked copy of an order with enriched item details, or None if not found."""
@@ -246,15 +299,26 @@ class Store:
         )
 
         refund_id = f"RF-{len(self._refunds) + 1:04d}"
-        self._refunds.append(
-            {
-                "refund_id": refund_id,
-                "order_id": order["order_id"],
-                "sku": matched_item["sku"],
-                "reason": _normalize_reason(reason),
-                "amount": int(check["amount"]),
-            }
-        )
+        record = {
+            "refund_id": refund_id,
+            "order_id": order["order_id"],
+            "sku": matched_item["sku"],
+            "reason": _normalize_reason(reason),
+            "amount": int(check["amount"]),
+        }
+        self._refunds.append(record)
+        if self._db_conn is not None:
+            with self._db_conn:
+                self._db_conn.execute(
+                    "INSERT INTO refunds (refund_id, order_id, sku, reason, amount) VALUES (?, ?, ?, ?, ?)",
+                    (
+                        record["refund_id"],
+                        record["order_id"],
+                        record["sku"],
+                        record["reason"],
+                        record["amount"],
+                    ),
+                )
         return {"ok": True, "refund_id": refund_id, "amount": int(check["amount"])}
 
     def create_ticket(
@@ -282,15 +346,26 @@ class Store:
                 return {"ok": False, "error": f"Order '{order_id}' not found."}
 
         ticket_id = f"T-{len(self._tickets) + 1:04d}"
-        self._tickets.append(
-            {
-                "ticket_id": ticket_id,
-                "summary": clean_summary,
-                "category": category,
-                "priority": priority,
-                "order_id": norm_order_id,
-            }
-        )
+        ticket_rec = {
+            "ticket_id": ticket_id,
+            "summary": clean_summary,
+            "category": category,
+            "priority": priority,
+            "order_id": norm_order_id,
+        }
+        self._tickets.append(ticket_rec)
+        if self._db_conn is not None:
+            with self._db_conn:
+                self._db_conn.execute(
+                    "INSERT INTO store_tickets (ticket_id, summary, category, priority, order_id) VALUES (?, ?, ?, ?, ?)",
+                    (
+                        ticket_rec["ticket_id"],
+                        ticket_rec["summary"],
+                        ticket_rec["category"],
+                        ticket_rec["priority"],
+                        ticket_rec["order_id"],
+                    ),
+                )
         return {"ok": True, "ticket_id": ticket_id}
 
     def list_tickets(self) -> list[dict]:

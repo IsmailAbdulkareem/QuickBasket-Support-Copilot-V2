@@ -182,3 +182,65 @@ def test_W7_b_c_d_persistent_chat_history_and_isolation(tmp_path: Path) -> None:
     h3 = {"Authorization": f"Bearer {tok3}"}
     assert c2.get("/api/chats", headers=h3).json()["chats"] == []
     assert c2.get("/api/chats/chat-a", headers=h3).json()["messages"] == []
+
+
+def test_W6_b_c_d_live_staff_takeover_until_resolved(tmp_path: Path) -> None:
+    """W6-b/c/d: After staff reply on asked_for_human, AI pauses until resolved and thread syncs."""
+    db_file = tmp_path / "qb_takeover.db"
+    cl = fake_pinecone()
+    emb = fake_embeddings()
+    build_index(cl, emb)
+    model = ScriptedChatModel(
+        responses=[
+            AIMessage(content="I opened a ticket for our team."),
+            AIMessage(content="AI is back after resolution."),
+        ]
+    )
+    app = create_app(
+        model=model,
+        store=Store(data_dir="data", today="2026-12-21", db_path=db_file),
+        desk=TicketDesk(db_path=db_file),
+        search=HelpSearch(cl, emb, min_score=0.2),
+        customers=load_customers("data/customers.json"),
+        log_path=tmp_path / "copilot.jsonl",
+    )
+    client = TestClient(app)
+    tok = client.post("/api/login", json={"customer_id": "C-101", "last4": "4567"}).json()["token"]
+    h = {"Authorization": f"Bearer {tok}"}
+
+    # 1. Customer requests human -> creates T-0001 (uses model response #0)
+    r1 = client.post("/api/chat", headers=h, json={"chat_id": "hc1", "message": "I want to talk to a real person"})
+    assert r1.status_code == 200
+    assert r1.json()["ticket"]["ticket_id"] == "T-0001"
+    calls_before_staff = len(model.recorded_messages)
+
+    # 2. Staff replies -> ticket moves to waiting_on_customer
+    assert client.post("/tickets/T-0001/reply", json={"text": "Hi, how can we help you?"}).status_code == 200
+
+    # 3. Customer sends follow-up -> AI MUST NOT be called; routed directly to T-0001
+    r2 = client.post("/api/chat", headers=h, json={"chat_id": "hc1", "message": "hi i want to return my order"})
+    assert r2.status_code == 200
+    assert len(model.recorded_messages) == calls_before_staff
+    assert r2.json()["ticket"]["ticket_id"] == "T-0001"
+    assert "T-0001" in r2.json()["reply"]
+
+    # 4. Staff replies again -> both customer and staff messages appear in order
+    assert client.post("/tickets/T-0001/reply", json={"text": "Sure, which order ID?"}).status_code == 200
+    staff_tickets = client.get("/tickets").json()
+    t1 = next(t for t in staff_tickets if t["ticket_id"] == "T-0001")
+    thread_texts = [(m["role"], m["text"]) for m in t1["messages"]]
+    assert ("staff", "Hi, how can we help you?") in thread_texts
+    assert ("user", "hi i want to return my order") in thread_texts
+    assert ("staff", "Sure, which order ID?") in thread_texts
+
+    # Customer chat history also contains the staff replies in order
+    chat_msgs = client.get("/api/chats/hc1", headers=h).json()["messages"]
+    assert any(m["role"] == "staff" and "how can we help" in m["text"] for m in chat_msgs)
+    assert any(m["role"] == "staff" and "which order ID" in m["text"] for m in chat_msgs)
+
+    # 5. Staff resolves ticket -> AI handles the next message again (uses model response #1)
+    assert client.post("/tickets/T-0001/status", json={"status": "resolved"}).status_code == 200
+    r3 = client.post("/api/chat", headers=h, json={"chat_id": "hc1", "message": "Thanks, quick question"})
+    assert r3.status_code == 200
+    assert r3.json()["reply"] == "AI is back after resolution."
+    assert len(model.recorded_messages) == calls_before_staff + 1

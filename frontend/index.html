@@ -310,6 +310,7 @@
           </div>
         </div>
         <div class="topbar-actions">
+          <button id="my-chats-btn" type="button" class="btn btn-ghost">Chats</button>
           <button id="my-tickets-btn" type="button" class="btn btn-ghost">My tickets</button>
           <button id="human-btn" type="button" class="btn btn-ghost">Talk to a person</button>
           <button id="new-chat-btn" type="button" class="btn btn-ghost" onclick="newChat()">New Chat</button>
@@ -325,6 +326,26 @@
         <input id="chat-input" type="text" placeholder="Ask about an order, delivery, product, or refund…" autocomplete="off" />
         <button id="send-btn" type="submit" class="btn btn-primary">Send</button>
       </form>
+    </section>
+
+    <!-- Previous Chats View (W7-c, W7-d) -->
+    <section id="my-chats-view" class="card view-shell hidden">
+      <header class="topbar">
+        <div class="topbar-title">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <div>
+            <h2>Previous chats</h2>
+            <p class="subtitle">Select any conversation to view history or continue</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="chats-new-btn" type="button" class="btn btn-ghost">New Chat</button>
+          <button id="chats-back-btn" type="button" class="btn btn-primary">Back to chat</button>
+          <button id="chats-logout-btn" type="button" class="btn btn-outline">Log out</button>
+        </div>
+      </header>
+
+      <main id="my-chats-body" class="my-tickets-body"></main>
     </section>
 
     <!-- My Tickets View (W5) -->
@@ -364,6 +385,7 @@
     const els = {
       loginView: document.getElementById("login-view"),
       chatView: document.getElementById("chat-view"),
+      myChatsView: document.getElementById("my-chats-view"),
       myTicketsView: document.getElementById("my-tickets-view"),
       loginForm: document.getElementById("login-form"),
       customerIdInput: document.getElementById("customer-id"),
@@ -376,6 +398,11 @@
       chatForm: document.getElementById("chat-form"),
       chatInput: document.getElementById("chat-input"),
       sendBtn: document.getElementById("send-btn"),
+      myChatsBtn: document.getElementById("my-chats-btn"),
+      myChatsBody: document.getElementById("my-chats-body"),
+      chatsNewBtn: document.getElementById("chats-new-btn"),
+      chatsBackBtn: document.getElementById("chats-back-btn"),
+      chatsLogoutBtn: document.getElementById("chats-logout-btn"),
       myTicketsBtn: document.getElementById("my-tickets-btn"),
       humanBtn: document.getElementById("human-btn"),
       logoutBtn: document.getElementById("logout-btn"),
@@ -423,6 +450,7 @@
     function showView(name) {
       els.loginView.classList.toggle("hidden", name !== "login");
       els.chatView.classList.toggle("hidden", name !== "chat");
+      els.myChatsView.classList.toggle("hidden", name !== "chats");
       els.myTicketsView.classList.toggle("hidden", name !== "tickets");
     }
 
@@ -718,13 +746,90 @@
       }
     }
 
+    async function openChat(chatId) {
+      if (!state.token || !chatId) return;
+      state.thread_id = chatId;
+      state.seenReplies = {};
+      saveSession();
+      showView("chat");
+      try {
+        const resp = await fetch(`/api/chats/${encodeURIComponent(chatId)}`, {
+          headers: { Authorization: `Bearer ${state.token}` },
+        });
+        if (resp.status === 401) {
+          clearSessionAndShowLogin("Your session ended. Please sign in again.");
+          return;
+        }
+        const data = await resp.json();
+        const msgs = Array.isArray(data.messages) ? data.messages : [];
+        state.messages = msgs;
+      } catch {
+        // Keep current messages on transient error.
+      }
+      addWelcomeIfEmpty();
+      renderMessages();
+      await pollStaffReplies();
+    }
+
+    async function loadChatList() {
+      if (!state.token) return;
+      showView("chats");
+      els.myChatsBody.innerHTML = `<p class="empty-state">Loading chats…</p>`;
+      try {
+        const resp = await fetch("/api/chats", {
+          headers: { Authorization: `Bearer ${state.token}` },
+        });
+        if (resp.status === 401) {
+          clearSessionAndShowLogin("Your session ended. Please sign in again.");
+          return;
+        }
+        const data = await resp.json();
+        const chats = Array.isArray(data.chats) ? data.chats : [];
+        if (chats.length === 0) {
+          els.myChatsBody.innerHTML = `<p class="empty-state">No previous chats yet.</p>`;
+          return;
+        }
+        els.myChatsBody.innerHTML = "";
+        for (const ch of chats) {
+          const card = document.createElement("article");
+          card.className = "ticket-card";
+          card.style.cursor = "pointer";
+
+          const head = document.createElement("div");
+          head.className = "ticket-card-head";
+          const titleEl = document.createElement("strong");
+          titleEl.textContent = ch.title || ch.chat_id;
+          head.appendChild(titleEl);
+
+          const badge = document.createElement("span");
+          badge.className = "ticket-badge";
+          badge.textContent = `${ch.message_count || 0} msgs`;
+          head.appendChild(badge);
+          card.appendChild(head);
+
+          const meta = document.createElement("p");
+          meta.style.fontSize = "0.8rem";
+          meta.style.color = "var(--muted)";
+          meta.textContent = `${ch.chat_id} · ${ch.updated_at || ""}`;
+          card.appendChild(meta);
+
+          card.addEventListener("click", () => openChat(ch.chat_id));
+          els.myChatsBody.appendChild(card);
+        }
+      } catch {
+        els.myChatsBody.innerHTML = `<p class="empty-state">Could not load chats. Please try again.</p>`;
+      }
+    }
+
     function newChat() {
       if (state.sending) return;
       state.thread_id = makeThreadId();
       state.messages = [];
+      state.seenReplies = {};
       saveSession();
       addWelcomeIfEmpty();
       renderMessages();
+      showView("chat");
     }
 
     async function logout() {
@@ -750,6 +855,10 @@
     els.humanBtn.addEventListener("click", () => {
       sendChat("I want to talk to a real person");
     });
+    els.myChatsBtn.addEventListener("click", loadChatList);
+    els.chatsNewBtn.addEventListener("click", newChat);
+    els.chatsBackBtn.addEventListener("click", () => showView("chat"));
+    els.chatsLogoutBtn.addEventListener("click", logout);
     els.myTicketsBtn.addEventListener("click", loadMyTickets);
     els.backToChatBtn.addEventListener("click", () => showView("chat"));
     els.logoutBtn.addEventListener("click", logout);
@@ -758,10 +867,7 @@
     loadSession();
     if (state.token) {
       els.customerLabel.textContent = `${state.customerName} (${state.customerId})`;
-      addWelcomeIfEmpty();
-      renderMessages();
-      showView("chat");
-      pollStaffReplies();
+      openChat(state.thread_id);
     } else {
       showView("login");
     }

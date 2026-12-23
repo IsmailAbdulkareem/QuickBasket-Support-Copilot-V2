@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 from typing import Any, TextIO
@@ -11,7 +12,8 @@ from langchain_core.messages import AIMessage
 from langgraph.types import Command
 
 from copilot.agent import build_agent
-from copilot.config import get_model
+from copilot.config import get_embeddings, get_model, get_vector_client
+from copilot.knowledge import build_index
 from copilot.logs import log_event, summarize_logs
 from copilot.store import Store
 from copilot.triage import triage_message
@@ -222,6 +224,8 @@ def main(argv: list[str] | None = None) -> int:
     triage_parser = subparsers.add_parser("triage", help="Classify a customer message")
     triage_parser.add_argument("message", help="Customer message to triage")
 
+    subparsers.add_parser("rebuild-index", help="Rebuild the Pinecone help-center index")
+
     args = parser.parse_args(argv)
     if args.command == "chat":
         return run_chat(log_path=args.log_path)
@@ -230,6 +234,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "triage":
         result = triage_message(args.message, get_model())
         print(json.dumps(result.model_dump(), indent=2, ensure_ascii=False))
+        return 0
+    if args.command == "rebuild-index":
+        index_name = os.getenv("PINECONE_INDEX", "quickbasket-help").strip() or "quickbasket-help"
+        counts = build_index(
+            client=get_vector_client(),
+            embeddings=get_embeddings(),
+            index_name=index_name,
+        )
+        print(f"Indexed {counts['pages']} pages and {counts['chunks']} chunks.")
         return 0
     return 1
 

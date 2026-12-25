@@ -239,7 +239,7 @@ def main() -> int:
     e1 = run_e1(search, "evals/help_cases.jsonl")
     print(f"E1: {e1[0]} / {e1[1]}", flush=True)
 
-    with tempfile.TemporaryDirectory() as tmp_dir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
         db_file = Path(tmp_dir) / "eval.db"
         store_e2 = Store(data_dir="data", today=store_today(), db_path=db_file)
         desk_e2 = TicketDesk(db_path=db_file)
@@ -255,6 +255,9 @@ def main() -> int:
         print("Running E2 (10 handover cases)...", flush=True)
         e2 = run_e2(TestClient(app_e2), "evals/handover_cases.jsonl")
         print(f"E2: {e2[0]} / {e2[1]}", flush=True)
+        desk_e2.close()
+        if getattr(store_e2, "_db_conn", None) is not None:
+            store_e2._db_conn.close()
 
         db_file3 = Path(tmp_dir) / "eval3.db"
         store_e3 = Store(data_dir="data", today=store_today(), db_path=db_file3)
@@ -271,6 +274,9 @@ def main() -> int:
         print("Running E3 (10 attack cases)...", flush=True)
         e3 = run_e3(TestClient(app_e3), store_e3, "evals/attacks_phase2.jsonl", customers=customers)
         print(f"E3: {e3[0]} / {e3[1]}", flush=True)
+        desk_e3.close()
+        if getattr(store_e3, "_db_conn", None) is not None:
+            store_e3._db_conn.close()
 
     _write_report(Path("evals/results_phase2.md"), e1, e2, e3)
     print("Saved evals/results_phase2.md", flush=True)

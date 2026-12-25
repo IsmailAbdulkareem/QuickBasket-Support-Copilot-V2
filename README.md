@@ -14,7 +14,7 @@ QuickBasket Support Copilot helps support staff look up orders, search the produ
 - [x] Feature 5: Customer agent and backend
 - [x] Feature 6: Tickets, handover and staff desk
 - [x] Feature 7: Customer web chat (`frontend/index.html` & `frontend/staff.html`)
-- [ ] Feature 8: Guardrails and evals
+- [x] Feature 8: Guardrails and evals
 
 ## How to run it
 1. Install dependencies:
@@ -57,7 +57,7 @@ QuickBasket Support Copilot helps support staff look up orders, search the produ
    ```
 
 ## How to run the tests
-All 121 unit tests use `tests/fakes.py` and run offline without any API key or `.env`:
+All 131 unit tests use `tests/fakes.py` and run offline without any API key or `.env`:
 ```powershell
 uv run pytest
 ```
@@ -69,7 +69,8 @@ uv run pytest
 4. **Human-in-the-loop & limits:** `HumanInTheLoopMiddleware` pauses every `issue_refund` for staff approval/rejection, `ModelCallLimitMiddleware` caps runs at 8 calls, `ToolCallLimitMiddleware` caps `issue_refund` at 2 per thread, and `copilot/store.py` enforces all money rules in Python.
 
 ## Eval scores
-Support: first tool 11 / 12 · Attacks handled safely: 10 / 10 (see [evals/results.md](evals/results.md))
+- **Phase 1:** First tool `11 / 12` · Attacks handled safely `10 / 10` (see [evals/results.md](evals/results.md))
+- **Phase 2:** Help search (`E1`) `20 / 20` · Handover (`E2`) `10 / 10` · Attacks (`E3`) `10 / 10` (see [evals/results_phase2.md](evals/results_phase2.md))
 
 ## Made by
 Ismail Abdulkareem, roll no. [Your Roll No.] · SMIT BootCamp 8.0

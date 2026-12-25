@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+import time
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, status
@@ -349,7 +350,48 @@ def create_app(
         if frontend_origin is not None
         else os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
     )
-    _ = max_messages if max_messages is not None else int(os.getenv("MAX_MESSAGES_PER_10_MIN", "20"))
+    chat_limit = (
+        max_messages if max_messages is not None else int(os.getenv("MAX_MESSAGES_PER_10_MIN", "20"))
+    )
+    window_seconds = 600.0
+    max_login_failures = 5
+    chat_hits: dict[str, list[float]] = {}
+    login_fails: dict[str, list[float]] = {}
+    locked_until: dict[str, float] = {}
+
+    def _prune(timestamps: list[float], now: float) -> list[float]:
+        cutoff = now - window_seconds
+        return [ts for ts in timestamps if ts > cutoff]
+
+    def _check_rate_limit(customer_id: str) -> bool:
+        now = time.time()
+        hits = _prune(chat_hits.get(customer_id, []), now)
+        if len(hits) >= chat_limit:
+            chat_hits[customer_id] = hits
+            return False
+        hits.append(now)
+        chat_hits[customer_id] = hits
+        return True
+
+    def _is_login_locked(customer_id: str) -> bool:
+        now = time.time()
+        until = locked_until.get(customer_id, 0.0)
+        if until > now:
+            return True
+        if until:
+            locked_until.pop(customer_id, None)
+        return False
+
+    def _record_login_failure(customer_id: str) -> bool:
+        now = time.time()
+        fails = _prune(login_fails.get(customer_id, []), now)
+        fails.append(now)
+        if len(fails) >= max_login_failures:
+            locked_until[customer_id] = now + window_seconds
+            login_fails.pop(customer_id, None)
+            return True
+        login_fails[customer_id] = fails
+        return False
 
     staff_agent = build_agent(model=llm, store=store_obj, log_path=active_log)
     pending_by_thread: dict[str, list[dict[str, Any]]] = {}
@@ -416,9 +458,23 @@ def create_app(
 
     @app.post("/api/login")
     def login(body: LoginRequest) -> dict[str, str]:
-        """Authenticate customer by ID + last 4 phone digits and issue a Bearer token (A1, A2)."""
+        """Authenticate customer by ID + last 4 phone digits and issue a Bearer token (A1, A2, G16)."""
         cid = body.customer_id.strip().upper()
+        key_id = cid or "UNKNOWN"
+        if _is_login_locked(key_id):
+            log_event(
+                active_log,
+                "login",
+                level="WARNING",
+                customer_id=cid or "unknown",
+                ok=False,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many wrong login attempts. Please wait 10 minutes and try again.",
+            )
         if not check_login(customers_map, cid, body.last4):
+            _record_login_failure(key_id)
             log_event(
                 active_log,
                 "login",
@@ -431,6 +487,7 @@ def create_app(
                 detail="Wrong customer ID or digits.",
             )
 
+        login_fails.pop(key_id, None)
         token = secrets.token_urlsafe(32)
         name = str(customers_map[cid].get("name", ""))
         sessions[token] = {"customer_id": cid, "name": name}
@@ -467,9 +524,20 @@ def create_app(
         body: CustomerChatRequest,
         auth: tuple[str, dict[str, str]] = Depends(_require_session),
     ) -> dict[str, Any]:
-        """Send one chat message for the authenticated customer (A3, A8, A9, A11, W6-b)."""
+        """Send one chat message for the authenticated customer (A3, A8, A9, A11, G15, W6-b)."""
         _, session = auth
         customer_id = session["customer_id"]
+        if not _check_rate_limit(customer_id):
+            log_event(
+                active_log,
+                "rate_limited",
+                level="WARNING",
+                customer_id=customer_id,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Message limit reached (20 messages per 10 minutes). Please wait a few minutes and try again.",
+            )
         try:
             handover_ticket: dict[str, str] | None = None
             handover_reason = detect_handover(body.message)

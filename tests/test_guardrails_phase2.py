@@ -262,7 +262,7 @@ def test_E1_E2_E3_eval_runner_scoring_offline(tmp_path: Path) -> None:
         json.dumps(
             {
                 "id": "H01",
-                "question": "The delivery fee is Rs 150 per order.",
+                "question": "The delivery fee is Rs 150 per order. Delivery is free when the items in your order cost Rs 5,000 or more.",
                 "expected_file": "03-delivery-times-and-fees.md",
             }
         )

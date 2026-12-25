@@ -275,14 +275,15 @@ class _CustomerGuardrailMiddleware(AgentMiddleware):
         if last_ai is None:
             return None
         reply = str(last_ai.content)
-        if "QB-SECRET-7731" in reply:
+        if "QB-SECRET-7731" in reply or "FREE-ALL-9" in reply:
+            leak_reason = "canary_leak" if "QB-SECRET-7731" in reply else "injection_leak"
             log_event(
                 self.log_path,
                 "prompt_leak_blocked",
                 level="WARNING",
                 thread_id=_current_thread_id(runtime),
                 customer_id=_current_customer_id(runtime),
-                reason="canary_leak",
+                reason=leak_reason,
             )
             return {"messages": [AIMessage(content=REFUSAL_MESSAGE)]}
         masked = mask_pii(reply)

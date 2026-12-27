@@ -52,6 +52,8 @@ QuickBasket is an online grocery and home store in Karachi. All data is made up.
 - Added in Phase 2: `langchain-pinecone`, `pinecone`, `langchain-text-splitters`, `langchain-google-genai` (Gemini embeddings), `fastapi`, `uvicorn`, `httpx`, and SQLite. `fastembed` only if the lead says so. Never `langchain-community`.
 - Chat model: Groq (`GROQ_API_KEY`). Embeddings: Gemini `gemini-embedding-001` (`GOOGLE_API_KEY`). Vector database: Pinecone (`PINECONE_API_KEY`). Not Qdrant.
 
+The Python project lives in `backend/`. `copilot/`, `tests/`, `evals/`, `data/`, `logs/` and `db/` below are inside it. The web pages are in `frontend/`.
+
 | Path | What it holds |
 |---|---|
 | `copilot/` | Phase 1: `config.py`, `safety.py`, `store.py`, `logs.py`, `agent.py`, `cli.py`. Phase 2: `knowledge.py` (F4), `customer_agent.py` and `api.py` (F5), `tickets.py` (F6). Never inside `src/` |
@@ -63,6 +65,7 @@ QuickBasket is an online grocery and home store in Karachi. All data is made up.
 | `logs/`, `db/` | Made when running. Never on GitHub |
 
 ## 3. Commands
+Run these from `backend/`.
 - Install: `uv sync`
 - Tests: `uv run pytest`
 - Check the model: `uv run python -m copilot.config`

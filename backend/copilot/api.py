@@ -852,7 +852,7 @@ def create_app(
         """Return the JSON Lines log summary."""
         return summarize_logs(active_log)
 
-    frontend_dir = Path(__file__).resolve().parent.parent / "frontend"
+    frontend_dir = Path(__file__).resolve().parents[2] / "frontend"
     if frontend_dir.is_dir():
         app.mount("/", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
 

@@ -14,7 +14,7 @@ from copilot.tickets import TicketDesk
 from tests.fakes import ScriptedChatModel, fake_embeddings, fake_pinecone
 
 ROOT = Path(__file__).resolve().parent.parent
-FRONTEND_DIR = ROOT / "frontend"
+FRONTEND_DIR = ROOT.parent / "frontend"
 
 
 def _make_client(tmp_path: Path) -> TestClient:
@@ -35,7 +35,7 @@ def _make_client(tmp_path: Path) -> TestClient:
 
 def test_W8_frontend_served_and_no_secrets(tmp_path: Path) -> None:
     """W8-a: FastAPI serves frontend/ at / and /staff.html; no web/ duplicate and zero secrets."""
-    assert not (ROOT / "web").exists(), "Use existing frontend/ folder instead of web/"
+    assert not (ROOT.parent / "web").exists(), "Use existing frontend/ folder instead of web/"
     client = _make_client(tmp_path)
 
     customer_resp = client.get("/")

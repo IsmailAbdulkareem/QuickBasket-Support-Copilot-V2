@@ -349,7 +349,7 @@ def create_app(
         frontend_origin
         if frontend_origin is not None
         else os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
-    )
+    ).rstrip("/")
     chat_limit = (
         max_messages if max_messages is not None else int(os.getenv("MAX_MESSAGES_PER_10_MIN", "20"))
     )

@@ -202,9 +202,12 @@
     </section>
   </main>
 
+  <script src="config.js"></script>
   <script>
     const apiBaseInput = document.getElementById("api-base");
-    if (window.location.protocol.startsWith("http")) {
+    if (window.BACKEND_URL) {
+      apiBaseInput.value = window.BACKEND_URL;
+    } else if (window.location.protocol.startsWith("http")) {
       apiBaseInput.value = window.location.origin;
     }
 

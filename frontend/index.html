@@ -368,7 +368,10 @@
     </section>
   </div>
 
+  <script src="config.js"></script>
   <script>
+    // Empty locally, where the backend serves this page itself.
+    const API_BASE = (window.BACKEND_URL || "").replace(/\/+$/, "");
     const REQUEST_TIMEOUT_MS = 30000;
     const STORAGE_KEY = "qb_customer_session_v2";
 
@@ -562,7 +565,7 @@
     async function pollStaffReplies() {
       if (!state.token) return;
       try {
-        const resp = await fetch("/api/tickets", {
+        const resp = await fetch(API_BASE + "/api/tickets", {
           headers: { Authorization: `Bearer ${state.token}` },
         });
         if (!resp.ok) return;
@@ -600,7 +603,7 @@
       els.loginBtn.disabled = true;
 
       try {
-        const resp = await fetch("/api/login", {
+        const resp = await fetch(API_BASE + "/api/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ customer_id: customerId, last4 }),
@@ -657,7 +660,7 @@
       const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
       try {
-        const resp = await fetch("/api/chat", {
+        const resp = await fetch(API_BASE + "/api/chat", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -700,7 +703,7 @@
       els.myTicketsBody.innerHTML = `<p class="empty-state">Loading tickets…</p>`;
 
       try {
-        const resp = await fetch("/api/tickets", {
+        const resp = await fetch(API_BASE + "/api/tickets", {
           headers: { Authorization: `Bearer ${state.token}` },
         });
         if (resp.status === 401) {
@@ -756,7 +759,7 @@
       saveSession();
       showView("chat");
       try {
-        const resp = await fetch(`/api/chats/${encodeURIComponent(chatId)}`, {
+        const resp = await fetch(`${API_BASE}/api/chats/${encodeURIComponent(chatId)}`, {
           headers: { Authorization: `Bearer ${state.token}` },
         });
         if (resp.status === 401) {
@@ -785,7 +788,7 @@
       showView("chats");
       els.myChatsBody.innerHTML = `<p class="empty-state">Loading chats…</p>`;
       try {
-        const resp = await fetch("/api/chats", {
+        const resp = await fetch(API_BASE + "/api/chats", {
           headers: { Authorization: `Bearer ${state.token}` },
         });
         if (resp.status === 401) {
@@ -845,7 +848,7 @@
       const token = state.token;
       if (token) {
         try {
-          await fetch("/api/logout", {
+          await fetch(API_BASE + "/api/logout", {
             method: "POST",
             headers: { Authorization: `Bearer ${token}` },
           });

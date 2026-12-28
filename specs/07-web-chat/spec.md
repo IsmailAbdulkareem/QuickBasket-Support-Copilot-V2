@@ -67,3 +67,11 @@ QuickBasket customers need a clean, mobile-friendly web chat page where they can
 - v3 (2026-12-23): added live staff replies in the staff panel and customer chat (`W5-b`) and fresh help-center lookup + error-vs-not-found distinction (`W5-c`).
 - v4 (2026-12-23): added persistent customer chat history across page refreshes, `"New chat"`, and restarts (`W7-b`, `W7-c`, `W7-d`), strictly isolated per customer.
 - v5 (2026-12-23): refined `W6` so once staff reply to an `asked_for_human` ticket, AI pauses and all messages flow directly between customer and staff until the ticket is marked `resolved` (`W6-b`, `W6-c`, `W6-d`).
+
+
+## Vercel deployment (added 2026-12-28)
+- V1: Given one GitHub repo, when it is imported twice in Vercel with Root Directory `backend` and `frontend`, then each builds as its own project.
+- V2: Given the backend project, when Vercel loads `main.py`, then it finds a FastAPI instance named `app`.
+- V3: Given Vercel's read-only project folder, when the backend writes logs or its database, then it writes only to the temp folder. This data is not permanent.
+- V4: Given `BACKEND_URL` is set in the frontend project, when the pages load, then all requests go to that address. If it is missing, the build fails with a clear message. Locally the pages work without it.
+- V5: Given the frontend project, when staff open `/staff`, then the staff page loads.

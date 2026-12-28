@@ -17,3 +17,6 @@ db/
 qdrant_data/
 
 .DS_Store
+
+# Made by the frontend build
+frontend/public/

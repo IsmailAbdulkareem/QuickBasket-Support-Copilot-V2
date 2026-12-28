@@ -349,7 +349,7 @@ def create_app(
         frontend_origin
         if frontend_origin is not None
         else os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
-    )
+    ).rstrip("/")
     chat_limit = (
         max_messages if max_messages is not None else int(os.getenv("MAX_MESSAGES_PER_10_MIN", "20"))
     )
@@ -852,7 +852,7 @@ def create_app(
         """Return the JSON Lines log summary."""
         return summarize_logs(active_log)
 
-    frontend_dir = Path(__file__).resolve().parent.parent / "frontend"
+    frontend_dir = Path(__file__).resolve().parents[2] / "frontend"
     if frontend_dir.is_dir():
         app.mount("/", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
 

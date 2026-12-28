@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": ": \"${BACKEND_URL:?Set BACKEND_URL in Vercel}\" && mkdir -p public && cp *.html public/ && printf 'window.BACKEND_URL = \"%s\";\\n' \"$BACKEND_URL\" > public/config.js",
+  "outputDirectory": "public",
+  "cleanUrls": true
+}

@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-CUSTOMER_HTML = Path("frontend/index.html")
-STAFF_HTML = Path("frontend/staff.html")
+CUSTOMER_HTML = Path("../frontend/index.html")
+STAFF_HTML = Path("../frontend/staff.html")
 
 
 def _load(path: Path) -> str:

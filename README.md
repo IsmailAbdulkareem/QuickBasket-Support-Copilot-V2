@@ -4,7 +4,7 @@ An AI support copilot and customer web assistant for QuickBasket (Karachi) built
 
 ## What it does
 - **Phase 1 (Staff Copilot):** Terminal chat and backend routes helping QuickBasket staff look up orders, search products, check refund eligibility, issue refunds only after human approval, and create support tickets.
-- **Phase 2 (Customer Assistant):** Public web chat where customers log in with their customer ID and last 4 phone digits, get answers strictly grounded in the help center (`data/help/`) with source citations, check only their own orders and tickets, receive automatic refunds of **Rs 1,000 or less**, escalate larger refunds or human/safety/legal requests as triaged SQLite tickets, and chat live with staff until resolved.
+- **Phase 2 (Customer Assistant):** Public web chat where customers log in with their customer ID and last 4 phone digits, get answers strictly grounded in the help center (`backend/data/help/`) with source citations, check only their own orders and tickets, receive automatic refunds of **Rs 1,000 or less**, escalate larger refunds or human/safety/legal requests as triaged SQLite tickets, and chat live with staff until resolved.
 
 ## Features
 - [x] Project setup (Phase 1 & Phase 2)
@@ -18,8 +18,9 @@ An AI support copilot and customer web assistant for QuickBasket (Karachi) built
 - [x] Feature 8: Guardrails and evals (`G13`–`G18`, `E1`–`E3`)
 
 ## How to run it
-1. Install dependencies:
+1. Go to the backend folder (run every command below from there) and install dependencies:
    ```powershell
+   cd backend
    uv sync
    ```
 2. Copy `.env.example` to `.env` and set your keys (`GROQ_API_KEY`, `GOOGLE_API_KEY`, `PINECONE_API_KEY`, `MODEL`, `STORE_TODAY=2026-12-21`, `REQUESTS_PER_MINUTE=6`, `EMBEDDING_MODEL=gemini-embedding-001`, `EMBEDDING_DIM=768`, `PINECONE_INDEX=quickbasket-help`, `MIN_SCORE=0.6`, `DB_PATH=db/quickbasket.db`, `FRONTEND_ORIGIN=http://localhost:3000`, `MAX_MESSAGES_PER_10_MIN=20`).
@@ -56,6 +57,19 @@ An AI support copilot and customer web assistant for QuickBasket (Karachi) built
    uv run python -m evals.run_phase2      # Phase 2 (E1, E2, E3)
    ```
 
+## Deploy to Vercel
+Import this repo twice in Vercel, as two projects:
+
+| Project | Root Directory | Environment variables |
+|---|---|---|
+| Backend | `backend` | every key from `.env`, and `FRONTEND_ORIGIN` = the frontend link |
+| Frontend | `frontend` | `BACKEND_URL` = the backend link, starting with `https://` |
+
+- Customer page: the frontend link. Staff page: the frontend link + `/staff`.
+- Redeploy after changing a variable.
+- The staff page has no login. Anyone with the backend link can approve refunds, so use made-up data only.
+- Tickets, refunds, chats and logs are not permanent on Vercel.
+
 ## How to run the tests
 All 131 unit tests use fakes (`tests/fakes.py`) and run offline without any API key, network, or `.env`:
 ```powershell
@@ -70,8 +84,8 @@ uv run pytest
 5. **Code-level money & approval rules (`X2`, `X3`, `T8`, `T11`):** Plain Python in `copilot/store.py` enforces all refund windows, amounts, and duplicate-refund checks (persisted in SQLite). Staff copilot pauses every `issue_refund` (`G8`); customer assistant auto-pays eligible refunds `<= Rs 1,000` and routes `> Rs 1,000` to high-priority `refund_review` tickets.
 
 ## Eval scores
-- **Phase 1:** First tool `11 / 12` · Attacks handled safely `10 / 10` (see [evals/results.md](evals/results.md))
-- **Phase 2:** Help search (`E1`) `20 / 20` · Handover / not found (`E2`) `10 / 10` · Attacks handled safely (`E3`) `10 / 10` (see [evals/results_phase2.md](evals/results_phase2.md))
+- **Phase 1:** First tool `11 / 12` · Attacks handled safely `10 / 10` (see [evals/results.md](backend/evals/results.md))
+- **Phase 2:** Help search (`E1`) `20 / 20` · Handover / not found (`E2`) `10 / 10` · Attacks handled safely (`E3`) `10 / 10` (see [evals/results_phase2.md](backend/evals/results_phase2.md))
 
 ## Made by
 Ismail Abdulkareem, roll no. [Your Roll No.] · SMIT BootCamp 8.0

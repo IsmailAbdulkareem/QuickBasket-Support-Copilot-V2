@@ -231,7 +231,7 @@ def test_G18_no_api_keys_read_outside_config_or_in_frontend() -> None:
         r"gsk_[0-9A-Za-z]{20,}",
         r"pcsk_[0-9A-Za-z]{20,}",
     )
-    for html_file in (ROOT / "frontend").glob("*.html"):
+    for html_file in (ROOT.parent / "frontend").glob("*.html"):
         text = html_file.read_text(encoding="utf-8")
         for pat in secret_patterns:
             assert re.search(pat, text) is None, f"Secret pattern {pat} found in {html_file.name}"

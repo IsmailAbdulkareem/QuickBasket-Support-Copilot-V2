@@ -24,3 +24,9 @@
 - [x] 9 (W6-b, W6-c, W6-d): Implement live staff takeover routing + shared ticket message thread (`chat_messages` with `role='staff'` and `ticket_id` lookup) in `copilot/api.py` | Files: `copilot/api.py` | Done when: Task 8 tests pass (green).
 - [x] 10 (W6-b, W6-c, W6-d): Show full ordered customer/staff message thread on each ticket card in `frontend/staff.html`, and avoid duplicate staff bubbles in `frontend/index.html` when polling | Files: `frontend/staff.html`, `frontend/index.html` | Done when: staff sees every customer/staff message live and customer receives every staff reply cleanly.
 - [x] Last: Re-run full `uv run pytest` (121 passed), set spec status to Done, commit and push | Done when: all tests are green and pushed.
+
+
+## Fix: deploy backend and frontend to Vercel from one repo
+- [x] FIX-1 (V1): Backend and frontend share one root, so Vercel cannot build them as two projects | Files: move `copilot/`, `data/`, `evals/`, `tests/`, `pyproject.toml`, `uv.lock`, `.env.example` to `backend/`; update `README.md`, `AGENTS.md` | Done when: all existing tests pass from `backend/`.
+- [x] FIX-2 (V2, V3): Vercel finds no FastAPI entrypoint, and SQLite cannot write to the project folder there | Cause: no `main.py`; `DB_PATH` and `logs/` point inside the read-only bundle | Files: `backend/main.py`, `backend/copilot/api.py`, `backend/tests/test_vercel.py` | Done when: importing `main` gives a working `app` that writes only to the temp folder, and `FRONTEND_ORIGIN` works with a trailing slash.
+- [x] FIX-3 (V4, V5): The live pages cannot reach a backend on another address | Cause: the backend address is fixed in the HTML | Files: `frontend/index.html`, `frontend/staff.html`, `frontend/config.js`, `frontend/vercel.json`, `backend/tests/test_vercel.py` | Done when: the Vercel build writes `BACKEND_URL` into `config.js`, `/staff` opens the staff page, and local use works without the variable.
